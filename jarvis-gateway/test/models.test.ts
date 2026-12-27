@@ -123,6 +123,41 @@ describe("model service", () => {
     assert.equal(models.view().providers.find((p) => p.id === keyless)?.baseUrl, "http://127.0.0.1:8000/v1");
   });
 
+  it("the shell-profile key can be replaced on the page, and the profile's key restored", async () => {
+    const { dir, models } = await service(ENV);
+    await models.updateProvider("env", { apiKey: "page-key-abcd1234" });
+    assert.equal(models.connection({ providerId: "env", model: "gemini-env" }).apiKey, "page-key-abcd1234");
+    assert.equal(models.view().providers[0].keyHint, "…1234");
+    assert.equal(models.view().providers[0].keyFromPage, true);
+    const reloaded = new ModelService(dir, new SecretStore(dir, fixedKey()), ENV, factory);
+    await reloaded.load();
+    assert.equal(reloaded.connection({ providerId: "env", model: "gemini-env" }).apiKey, "page-key-abcd1234");
+    await assert.rejects(models.updateProvider("env", { apiKey: "" }), ModelInputError);
+    await models.updateProvider("env", { resetKey: true });
+    assert.equal(models.connection({ providerId: "env", model: "gemini-env" }).apiKey, ENV.apiKey);
+    assert.equal(models.view().providers[0].keyFromPage, false);
+    await assert.rejects(models.removeProvider("env"), ModelInputError);
+  });
+
+  it("finds a Gemini key for dictation: the shell profile's first, then a saved one", async () => {
+    const { models: none } = await service();
+    assert.equal(none.geminiKey(), null);
+    await none.addProvider({ preset: "groq", apiKey: SECRET });
+    assert.equal(none.geminiKey(), null);
+    await none.addProvider({ preset: "gemini", apiKey: "saved-gemini-1234" });
+    assert.equal(none.geminiKey(), "saved-gemini-1234");
+
+    const { models } = await service(ENV);
+    await models.addProvider({ preset: "gemini", apiKey: "saved-gemini-1234" });
+    assert.equal(models.geminiKey(), ENV.apiKey);
+    await models.updateProvider(ENV_ID, { apiKey: "page-key-abcd1234" });
+    assert.equal(models.geminiKey(), "page-key-abcd1234");
+
+    const { models: other } = await service({ ...ENV, kind: "openai", baseUrl: "https://api.openai.com/v1" });
+    await other.addProvider({ preset: "gemini", apiKey: "saved-gemini-1234" });
+    assert.equal(other.geminiKey(), "saved-gemini-1234");
+  });
+
   it("JARVIS_OLLAMA_CONTEXT from the shell profile is used for the shell-profile model", async () => {
     const ollama: Connection = { kind: "ollama", model: "qwen3:8b", baseUrl: "http://127.0.0.1:11434", apiKey: "", contextTokens: 65_536 };
     const { models } = await service(ollama);
@@ -174,6 +209,15 @@ describe("model service", () => {
     await models.choose({ primary: { providerId: ollama, model: "qwen3" }, fallbacks: [{ providerId: ENV_ID, model: "gemini-pro" }], temperature: 0.2 });
     assert.deepEqual(models.chain().map((c) => c.model), ["qwen3", "gemini-pro"]);
     await assert.rejects(models.removeProvider(ENV_ID), ModelInputError);
+  });
+
+  it("with no primary chosen, the shell-profile model still comes before the fallbacks", async () => {
+    const { models } = await service(ENV);
+    const groq = await models.addProvider({ preset: "groq", apiKey: "gsk-test-key-1234" });
+    await models.choose({ primary: null, fallbacks: [{ providerId: groq, model: "openai/gpt-oss-20b" }], temperature: 0.2 });
+    assert.deepEqual(models.chain().map((c) => [c.providerId, c.model]),
+                     [[ENV_ID, ENV.model], [groq, "openai/gpt-oss-20b"]]);
+    assert.equal(new ModelRouter(models).name.startsWith("Google Gemini"), true);
   });
 
   it("validates choices", async () => {

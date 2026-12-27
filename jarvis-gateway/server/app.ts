@@ -3,12 +3,16 @@ import { config } from "./config.ts";
 import { CoreError } from "./core.ts";
 import { LLMError, type LLM, type Page, type Planner, RESEARCH_PROMPT, VIDEO_PROMPT,
          researchRequest, summarise, videoRequest } from "./llm.ts";
+import { DICTATION_DEFAULTS, type DictationSettings } from "./dictation.ts";
 import type { History } from "./history.ts";
 import type { ModelService } from "./models.ts";
+import { dictationRoutes } from "./routes/dictation.ts";
 import { modelRoutes } from "./routes/models.ts";
+import { speechRoutes } from "./routes/speech.ts";
 import { hostGuard, requireOrigin, requireToken } from "./security.ts";
+import { isWav, SPEECH_DEFAULTS, type SpeechSettings } from "./speech.ts";
 import { WikiError } from "./wiki.ts";
-import { YoutubeError, type Audio } from "./youtube.ts";
+import { firstVideo, YoutubeError, type Audio } from "./youtube.ts";
 
 export interface Deps {
   core: (path: string, init?: { body?: unknown; timeoutMs?: number }) => Promise<any>;
@@ -16,9 +20,14 @@ export interface Deps {
   llm: LLM | null;
   search: (topic: string) => Promise<Page[]>;
   download: (url: string) => Promise<Audio>;
+  firstVideo?: (query: string) => Promise<{ id: string; title: string }>;
   history: History;
   /** The Models page; absent in tests that do not need it. */
   models?: ModelService;
+  /** The live typing engine; absent in tests that do not need it. */
+  dictation?: DictationSettings;
+  /** The engine for spoken commands; absent in tests that do not need it. */
+  speech?: SpeechSettings;
   /** Shown on the Settings page. */
   dataDir?: string;
   broadcast: (message: object) => void;
@@ -45,6 +54,8 @@ export function createApp(deps: Deps) {
   // A router with nothing chosen has no name: no model is set up yet.
   const ready = () => Boolean(deps.llm?.name);
   if (deps.models) app.use("/api/models", modelRoutes(deps.models));
+  if (deps.dictation) app.use("/api/dictation", dictationRoutes(deps.dictation));
+  if (deps.speech) app.use("/api/speech", speechRoutes(deps.speech));
   // What this Mac can do, for the Integrations and Settings pages. Core's planner prompt stays out.
   app.get("/api/about", async (_req, res) => {
     let abilities: unknown = null;
@@ -63,7 +74,27 @@ export function createApp(deps: Deps) {
     if (!sentence) return res.status(422).json({ error: "text" });
     if (!deps.planner || !ready()) return res.status(503).json({ error: "no language model" });
     try {
-      res.json({ proposal: await deps.planner.propose(sentence) });
+      res.json({ proposal: await deps.planner.propose(sentence, text(req.body?.context, 200) || undefined) });
+    } catch (error) {
+      llmFailed(res, error);
+    }
+  });
+
+  app.get("/dictation-settings", requireToken, (_req, res) => {
+    res.json({ engine: (deps.dictation?.current ?? DICTATION_DEFAULTS).engine });
+  });
+
+  app.get("/speech-settings", requireToken, (_req, res) => {
+    res.json({ engine: (deps.speech?.current ?? SPEECH_DEFAULTS).engine });
+  });
+
+  app.post("/transcribe", requireToken, express.raw({ type: "audio/wav", limit: "4mb" }), async (req, res) => {
+    if (!isWav(req.body)) return res.status(422).json({ error: "audio" });
+    // Commands or live typing may each use the speech model; neither on means no audio leaves.
+    const wanted = deps.speech?.current.engine === "model" || deps.dictation?.current.engine === "model";
+    if (!deps.speech || !wanted) return res.status(409).json({ error: "off" });
+    try {
+      res.json({ text: await deps.speech.transcribe(req.body) });
     } catch (error) {
       llmFailed(res, error);
     }
@@ -105,6 +136,18 @@ export function createApp(deps: Deps) {
       res.set("x-title", encodeURIComponent(audio.title.slice(0, 200))).type(audio.type).send(audio.bytes);
     } catch (error) {
       res.status(error instanceof YoutubeError && error.kind === "toolong" ? 413 : 502).json({ error: "youtube" });
+    }
+  });
+
+  app.post("/youtube-first", requireToken, async (req, res) => {
+    const raw = req.body?.query;
+    const query = typeof raw === "string" ? raw.trim() : "";
+    if (!query || query.length > 200) return res.status(422).json({ error: "query" });
+    try {
+      const { id, title } = await (deps.firstVideo ?? firstVideo)(query);
+      res.json({ id, title });
+    } catch {
+      res.status(502).json({ error: "youtube" });
     }
   });
 

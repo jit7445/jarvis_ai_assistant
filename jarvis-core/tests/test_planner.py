@@ -1,7 +1,6 @@
 import getpass
 import subprocess
 from pathlib import Path
-from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -9,7 +8,7 @@ import pytest
 from jarvis import config, gateway_client
 from jarvis.core import assistant
 from jarvis.core.proposal import MAX_REPLY_CHARS, chat_reply, to_intent
-from jarvis.planner import (PlannerBadReply, PlannerBusy, PlannerError, PlannerSetup,
+from jarvis.planner import (PlannerBadReply, PlannerBusy, PlannerSetup,
                             PlannerUnavailable)
 from jarvis.planner.gateway import GatewayPlanner
 from jarvis.planner.prompt import ABOUT, system_prompt
@@ -29,8 +28,9 @@ class FakePlanner:
     def __init__(self, reply=None, error=None):
         self.reply, self.error, self.seen = reply, error, []
 
-    def propose(self, transcript):
+    def propose(self, transcript, context=None):
         self.seen.append(transcript)
+        self.context = context
         if self.error:
             raise self.error
         return self.reply
@@ -185,14 +185,63 @@ def test_no_fit_and_no_planner_both_say_sorry():
     ("read me ideas", None),
     ("open Safari", "Opening Safari."),
 ])
-def test_known_commands_work_offline_and_never_ask_gemini(heard, spoken, workspace):
+def test_known_commands_still_work_when_the_model_is_down(heard, spoken, workspace):
     (workspace / "ideas.md").write_text("x\n")
     planner = FakePlanner(error=PlannerUnavailable())
     fake = ask(heard, planner)
-    assert planner.seen == []
     assert "language model" not in fake.spoken[-1] and "Sorry" not in fake.spoken[-1]
     if spoken:
         assert fake.spoken[-1] == spoken
+
+
+@pytest.mark.parametrize("heard", ["next", "pause", "open youtube", "open Safari", "start typing",
+                                   "scroll down"])
+def test_short_exact_commands_never_wait_for_the_model(heard, monkeypatch):
+    from jarvis.core.result import Result
+    monkeypatch.setattr(assistant, "execute", lambda intent: Result(True, "Done."))
+    planner = FakePlanner(error=AssertionError("asked the model"))
+    assert ask(heard, planner).spoken == ["Done."]
+    assert planner.seen == []
+
+
+def test_the_model_decides_over_a_greedy_rule(monkeypatch):
+    ran = []
+    from jarvis.core.result import Result
+    monkeypatch.setattr(assistant, "execute", lambda intent: ran.append(intent) or Result(True, "Ok."))
+    planner = FakePlanner({"tool": "browser.play", "args": {"query": "tum hi ho"}})
+    ask("pay tum hi ho on youtube", planner)
+    assert [(i.tool, i.args) for i in ran] == [("browser.play", {"query": "tum hi ho"})]
+
+
+def test_steps_run_in_order_and_stop_at_a_failure(monkeypatch):
+    from jarvis.core.result import Result
+    ran = []
+    monkeypatch.setattr(assistant, "execute", lambda intent: ran.append(intent.tool) or Result(
+        intent.tool != "browser.search", intent.tool))
+    steps = [{"tool": "browser.open_site", "args": {"site": "youtube"}},
+             {"tool": "browser.search", "args": {"site": "youtube", "query": "lofi"}},
+             {"tool": "dictation.start", "args": {}}]
+    fake = ask("open youtube, look for lofi and then start typing please", FakePlanner({"steps": steps}))
+    assert ran == ["browser.open_site", "browser.search"]
+    assert fake.spoken == ["browser.open_site", "browser.search"]
+
+
+@pytest.mark.parametrize("steps", [[], [{"tool": "fs.list_dir"}] * 5, "fs.list_dir",
+                                   [{"tool": "fs.list_dir"}, {"tool": "shell.run"}],
+                                   [{"tool": "fs.list_dir"}, {"tool": None, "reply": "hi"}]])
+def test_a_bad_plan_runs_nothing(steps, monkeypatch):
+    monkeypatch.setattr(assistant, "execute", lambda intent: pytest.fail("ran a step"))
+    fake = ask("do some things for me", FakePlanner({"steps": steps}))
+    assert fake.spoken == ["The language model suggested something I can't do, so I did nothing."]
+
+
+def test_the_model_hears_what_is_going_on():
+    planner = FakePlanner({"tool": None, "reply": "Sure."})
+    fake = Fake("make it louder")
+    hooks = fake.hooks()
+    hooks.planner, hooks.context = planner, lambda: "A video is playing."
+    assistant.handle(SPEECH, hooks)
+    assert planner.context == "A video is playing."
 
 
 # Casual chat
@@ -269,6 +318,8 @@ def test_planner_posts_only_the_text_with_the_token(gateway):
     url, body, headers = sent[0]
     assert url == f"http://127.0.0.1:{config.GATEWAY_PORT}/plan"
     assert body == {"text": "what have I got"} and headers == {config.TOKEN_HEADER: "secret"}
+    GatewayPlanner().propose("next", "A video is playing.")
+    assert sent[1][1] == {"text": "next", "context": "A video is playing."}
 
 
 @pytest.mark.parametrize("status, error", [(429, PlannerBusy), (401, PlannerSetup), (503, PlannerSetup),

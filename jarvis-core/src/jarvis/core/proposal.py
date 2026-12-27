@@ -7,6 +7,7 @@ from jarvis.tools.registry import TOOLS, InvalidIntent, check
 
 _PATH_ARGS = ("name",)
 MAX_REPLY_CHARS = 500
+MAX_STEPS = 4
 _MARKUP = re.compile(r"[*_#`>|~]+|\[([^\]]*)\]\([^)]*\)")
 
 
@@ -44,6 +45,21 @@ def to_intent(proposal: Any) -> Intent | None:
         if key in intent.args and intent.tool.startswith("fs."):
             safe_path(intent.args[key])
     return intent
+
+
+def to_intents(proposal: Any) -> list[Intent]:
+    """Every checked step of a reply, in order: one tool, a "steps" list, or none for a chat
+    reply. One bad step refuses the whole plan, so nothing half-runs."""
+    if isinstance(proposal, dict) and "steps" in proposal and proposal.get("tool") is None:
+        steps = proposal["steps"]
+        if not isinstance(steps, list) or not 0 < len(steps) <= MAX_STEPS:
+            raise InvalidIntent("steps is not a short list")
+        intents = [to_intent(step) for step in steps]
+        if any(intent is None for intent in intents):
+            raise InvalidIntent("a step has no tool")
+        return intents
+    intent = to_intent(proposal)
+    return [] if intent is None else [intent]
 
 
 def chat_reply(proposal: Any) -> str | None:

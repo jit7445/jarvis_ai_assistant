@@ -1,5 +1,6 @@
 import argparse
 import queue
+import re
 import signal
 import subprocess
 import threading
@@ -9,15 +10,19 @@ import AppKit
 import numpy as np
 from ApplicationServices import AXIsProcessTrustedWithOptions, kAXTrustedCheckOptionPrompt
 from PyObjCTools import AppHelper
-from scipy.io.wavfile import read
 
-from jarvis import config, gateway_client
+from jarvis import config, dictation, gateway_client
 from jarvis.audio.listener import Listener
+from jarvis.audio import volume
+from jarvis.audio.wav import read
 from jarvis.audio.recorder import Recorder
 from jarvis.core import assistant
 from jarvis.core.assistant import Hooks, State
-from jarvis.core.wake import is_stop, split_wake
-from jarvis.speech import stt, tts
+from jarvis.core.wake import ends_conversation, find_wake, is_quit, split_wake
+from jarvis.dictation import engines
+from jarvis.dictation.session import Session
+from jarvis.speech import commands, stt, tts
+from jarvis.tools import browser
 from jarvis.ui.overlay import Overlay
 from jarvis import coding
 from jarvis.video import live
@@ -29,9 +34,29 @@ RIGHT_OPTION_FLAG = 0x40
 MIN_HOLD_SECONDS = 0.25
 MAX_HOLD_SECONDS = 15.0
 COMMAND_WAIT_SECONDS = 6.0
+# After each reply in a conversation: how long Jarvis waits for the next command before it goes
+# back to waiting for its name, and the most follow-ups one conversation may run.
+FOLLOW_UP_SECONDS = 8.0
+MAX_FOLLOW_UPS = 30
+GREETING = "How can I help you today?"
+STARTUP_GREETING = "Hello, I'm Jarvis. How can I help you today?"
+FOLLOW_UP_PROMPT = "Listening\u2026 say \u201cstop\u201d when you\u2019re done."
+# While a video or reels play: how long Jarvis keeps listening for "next" or "pause" after the
+# last one, and the only actions it takes without its name, so a song's words do nothing.
+MEDIA_IDLE_SECONDS = 10 * 60
+MEDIA_PROMPT = "Say \u201cnext\u201d, \u201cpause\u201d or \u201cstop\u201d."
+MEDIA_TOOLS = {"browser.next", "browser.previous", "browser.scroll", "browser.pause", "browser.play",
+               "browser.open_site", "browser.search", "browser.focus_search", "dictation.start"}
+# Without the name while something plays, only a sentence asking for one of these goes to the
+# model; any other words are the video's.
+MEDIA_ASK = re.compile(r"\b(?:scroll|pause|resume|skip|next|previous|go back|play (?:the )?next)\b",
+                       re.IGNORECASE)
 # Gap after Jarvis stops talking before the microphone counts again, so the tail of its own
 # voice is not heard as a new utterance.
 COOLDOWN_SECONDS = 0.4
+# Live captions while a command is spoken: how often they refresh, and the least audio worth it.
+CAPTION_SECONDS = 0.7
+CAPTION_MIN_SAMPLES = config.SAMPLE_RATE * 6 // 10
 
 SOUNDS = {
     "start": "/System/Library/Sounds/Pop.aiff",
@@ -70,6 +95,7 @@ class Jarvis:
         self.api_on = False
         self.hotkey = False
         self.listen_lock = threading.Lock()
+        self.in_conversation = False
         self.jobs: queue.Queue[tuple[str, object]] = queue.Queue()
         self.utterances: queue.Queue[np.ndarray] = queue.Queue()
         self.awaiting_command = threading.Event()
@@ -124,9 +150,15 @@ class Jarvis:
         return audio
 
     def _hooks(self) -> Hooks:
-        return Hooks(show=self._show, speak=self._speak, transcribe=stt.transcribe,
+        return Hooks(show=self._show, speak=self._speak,
+                     transcribe=lambda audio: commands.transcribe(audio, self.log),
                      listen=self._listen, quit=self._quit,
-                     planner=self.planner, log=self.log)
+                     planner=self.planner, log=self.log, context=self._context)
+
+    def _context(self) -> str | None:
+        if browser.media_started.is_set():
+            return "A video or song Jarvis started is playing in Chrome."
+        return None
 
     @property
     def idle_text(self) -> str:
@@ -150,42 +182,168 @@ class Jarvis:
         self.quitting = True
         print("Jarvis stopped by voice.", flush=True)
 
-    def _await_command(self) -> np.ndarray:
+    def _await_command(self, prompt: str = "Yes?", seconds: float = COMMAND_WAIT_SECONDS,
+                       say: bool = False, media: bool = False) -> np.ndarray:
+        """The next utterance, or silence. With media playing there is no chime and the volume
+        stays up, since it waits the whole time the video plays."""
         while not self.utterances.empty():
             self.utterances.get_nowait()
-        AppHelper.callAfter(self.overlay.show, State.LISTENING, "Yes?")
-        self._publish(State.LISTENING, "Yes?")
-        cue_then_listen()
+        AppHelper.callAfter(self.overlay.show, State.LISTENING, prompt)
+        self._publish(State.LISTENING, prompt)
+        if say:
+            self._speak(prompt)
+            time.sleep(COOLDOWN_SECONDS)
+        ducked = None if media else volume.duck()
+        if not media:
+            cue_then_listen()
         self.awaiting_command.set()
         self.listener.enabled = True
+        heard = threading.Event()
+        if not media:
+            threading.Thread(target=self._captions, args=(prompt, heard), daemon=True).start()
         try:
-            audio = self.utterances.get(timeout=COMMAND_WAIT_SECONDS)
-            cue("stop")
+            audio = self.utterances.get(timeout=seconds)
+            if not media:
+                cue("stop")
             return audio
         except queue.Empty:
             return np.zeros(0, dtype=np.int16)
         finally:
+            heard.set()
             self.listener.enabled = False
             self.awaiting_command.clear()
+            volume.restore(ducked)
+
+    def _captions(self, prompt: str, heard: threading.Event) -> None:
+        """The words so far on the card while the user speaks a command, so a mishearing shows
+        before Jarvis acts on it. Always local whisper: nothing leaves the Mac for a caption."""
+        if stt.server is None or not stt.server.ready:
+            return
+        shown = ""
+        while not heard.wait(CAPTION_SECONDS):
+            audio = self.listener.heard_so_far()
+            if audio is None or len(audio) < CAPTION_MIN_SAMPLES:
+                continue
+            try:
+                text = " ".join(stt.transcribe(audio).split())
+            except Exception:
+                return
+            if heard.is_set():
+                return
+            if text and text != shown and not stt.is_noise(text):
+                shown = text
+                AppHelper.callAfter(self.overlay.show, State.LISTENING, text)
+                self._publish(State.LISTENING, text)
 
     def _on_utterance(self, audio: np.ndarray) -> bool:
         """Handle overheard speech; True if it was meant for Jarvis."""
         if stt.is_silent(audio):
             return False
         text = stt.transcribe(audio)
-        if is_stop(text):
+        if is_quit(text) or ends_conversation(text):
             assistant.handle_text(text, self._hooks())
             return True
-        command = None if stt.is_noise(text) else split_wake(text)
+        command = None if stt.is_noise(text) else find_wake(text)
         if command is None:
-            self.log("ignored", "speech without the wake word")
+            self.log("ignored", text)
             return False
         self.log("wake")
-        if command:
-            assistant.handle_text(command, self._hooks())
-        else:
-            assistant.handle(self._await_command(), self._hooks())
+        self.converse(self._better(audio, command) or None)
         return True
+
+    def _better(self, audio: np.ndarray, command: str) -> str:
+        """The command after "Jarvis", heard again by the engine chosen on the Voice page; whisper
+        found the name, since only a command may leave the Mac."""
+        if not command or commands.chosen() == "whisper":
+            return command
+        heard = commands.transcribe(audio, self.log)
+        again = find_wake(heard)
+        return again if again else command
+
+    def converse(self, first: str | None, greeting: str = GREETING) -> None:
+        """One conversation: the first command, then follow-ups without the wake word until the
+        user says "stop" (or similar), goes quiet, or quits."""
+        hooks = self._hooks()
+        self.in_conversation = True
+        hooks.end = lambda: setattr(self, "in_conversation", False)
+        browser.media_started.clear()
+        try:
+            if first:
+                assistant.handle_text(first, hooks)
+            else:
+                self.log("greeting", greeting)
+                startup = greeting == STARTUP_GREETING
+                audio = self._await_command(greeting, FOLLOW_UP_SECONDS if startup else COMMAND_WAIT_SECONDS,
+                                            say=True)
+                if stt.is_silent(audio) and startup:
+                    # Nobody answered the hello; that is no failure worth saying aloud.
+                    self.log("conversation", "no answer to the hello")
+                    return
+                assistant.handle(audio, hooks)
+                if stt.is_silent(audio):
+                    return
+            for _ in range(MAX_FOLLOW_UPS):
+                # Live typing takes the microphone next; the conversation ends with it.
+                if not self.in_conversation or self.quitting or dictation.pending():
+                    return
+                if browser.media_started.is_set():
+                    self.media_controls(hooks)
+                    return
+                time.sleep(COOLDOWN_SECONDS)
+                audio = self._await_command(FOLLOW_UP_PROMPT, FOLLOW_UP_SECONDS)
+                if stt.is_silent(audio):
+                    self.log("conversation", "ended after silence")
+                    return
+                self._show(State.THINKING, "")
+                text = commands.transcribe(audio, self.log)
+                if stt.is_noise(text):
+                    # Music or a noise, not an answer: keep listening.
+                    self.log("ignored", text or "noise")
+                    continue
+                command = split_wake(text)
+                command = text if command is None else command
+                if command:
+                    assistant.handle_text(command, hooks)
+        finally:
+            self.in_conversation = False
+
+    def media_controls(self, hooks: Hooks) -> None:
+        """Follow-ups while something plays: "next", "pause", "scroll" and the like work without the
+        name; anything else needs "Jarvis", or it is the video's own sound."""
+        self.log("media", "listening for next, pause or stop")
+        speak = hooks.speak
+        hooks.speak = lambda message: None
+        show = hooks.show
+        # Replies would talk over the video; only a failure is said aloud.
+        hooks.show = lambda state, text: (show(state, text),
+                                          speak(text) if state is State.FAILED else None)
+        idle_until = time.monotonic() + MEDIA_IDLE_SECONDS
+        while self.in_conversation and not self.quitting and not dictation.pending():
+            left = idle_until - time.monotonic()
+            if left <= 0:
+                self.log("media", "no command for a while")
+                return
+            audio = self._await_command(MEDIA_PROMPT, min(left, 30.0), media=True)
+            if stt.is_silent(audio):
+                continue
+            text = stt.transcribe(audio)
+            if stt.is_noise(text):
+                continue
+            named = find_wake(text)
+            command = text if named is None else self._better(audio, named)
+            if not command:
+                continue
+            if is_quit(command, addressed=True) or ends_conversation(command, addressed=True):
+                hooks.speak = speak
+                assistant.handle_text(command, hooks)
+                return
+            ruled = assistant.rules(command)
+            if named is None and (not ruled or any(i.tool not in MEDIA_TOOLS for i in ruled)) \
+                    and not MEDIA_ASK.search(command):
+                self.log("ignored", text)
+                continue
+            assistant.handle_text(command, hooks)
+            idle_until = time.monotonic() + MEDIA_IDLE_SECONDS
 
     def _work(self) -> None:
         while True:
@@ -208,15 +366,20 @@ class Jarvis:
                         waiter["done"].set()
                 elif kind == "listen":
                     try:
-                        assistant.handle(self._await_command(), self._hooks())
+                        self.converse(None)
                     finally:
                         if not self.wake:
                             # --no-wake promises no open microphone between commands.
                             self.listener.stop()
+                elif kind == "greet":
+                    # The startup greeting asks a question, so the answer needs no "Jarvis".
+                    self.converse(None, STARTUP_GREETING)
                 elif kind == "utterance":
                     shown = self._on_utterance(audio)
                 else:
                     assistant.handle(audio, self._hooks())
+                if dictation.take():
+                    self.dictate()
             except Exception:
                 self.log("error", "listener job failed")
             finally:
@@ -237,6 +400,31 @@ class Jarvis:
                 self.listener.enabled = self.wake
                 if self.quit_when_done:
                     AppHelper.callLater(2.5, AppHelper.stopEventLoop)
+
+    def dictate(self) -> None:
+        """Type what the user says into the browser until "stop typing", with the engine chosen
+        on the dashboard. Runs on the job thread, so nothing else hears the microphone meanwhile."""
+        name = dictation.chosen_engine()
+        self.log("dictation", name)
+        if browser.ready_to_type() == "search":
+            self.log("dictation", "typing into the search box")
+        engine = engines.make(name)
+        opened = not self.listener.running
+        if opened:
+            self.listener.start(enabled=False)
+        self.listener.enabled = False
+        time.sleep(COOLDOWN_SECONDS)
+        cue_then_listen()
+        self.listener.tap = engine.feed
+        try:
+            result = Session(engine, show=lambda text: self._show(State.LISTENING, text)).run()
+        finally:
+            self.listener.tap = None
+            if opened and not self.wake:
+                self.listener.stop()
+        cue("stop")
+        self._show(State.DONE if result.ok else State.FAILED, result.message)
+        self._speak(result.message)
 
     def run_text(self, text: str, timeout: float = 600.0) -> str:
         """A typed command from the browser, through the same queue and pipeline as speech."""
@@ -317,7 +505,8 @@ class Jarvis:
     def voice(self) -> dict:
         """How this run hears and speaks, for the dashboard's Voice page."""
         return {"wake": self.wake, "hotkey": self.hotkey, "mute": self.mute, "voice": config.VOICE,
-                "whisper": config.WHISPER_MODEL.stem.removeprefix("ggml-")}
+                "whisper": config.WHISPER_MODEL.stem.removeprefix("ggml-"),
+                "appleDictation": config.DICTATE_HELPER.exists()}
 
     def start_wake(self) -> None:
         self.listener.start()
@@ -360,12 +549,12 @@ def main() -> None:
         print(f"Core API off and no language model: {config.TOKEN_ENV} is not set. Start both services "
               "with scripts/dev.sh.", flush=True)
     if planner is not None:
-        print("Language model fallback on, through the gateway; only unrecognised sentences are sent.",
-              flush=True)
+        print("Language model on, through the gateway: it decides every command but short exact ones "
+              "such as \"next\" or \"pause\".", flush=True)
 
     if args.wav:
         _, audio = read(args.wav)
-        AppHelper.callLater(0.2, lambda: jarvis.process(np.asarray(audio, dtype=np.int16).ravel()))
+        AppHelper.callLater(0.2, lambda: jarvis.process(audio if audio.ndim == 1 else audio[:, 0]))
     elif args.once:
         def listen_once():
             jarvis.overlay.show(State.LISTENING, "")
@@ -381,6 +570,7 @@ def main() -> None:
         hotkey = jarvis.hotkey = jarvis.install_hotkey()
         if jarvis.wake:
             jarvis.start_wake()
+            jarvis.jobs.put(("greet", None))
         lines = ["Jarvis is ready. Ctrl+C to quit."]
         if jarvis.wake:
             lines.append("  Say \"Jarvis\", \"hi Jarvis\" or \"hello Jarvis\", alone or followed by a command."

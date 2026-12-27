@@ -27,6 +27,8 @@ export function canonical(url: unknown): string | null {
   return id && ID.test(id) ? `https://www.youtube.com/watch?v=${id}` : null;
 }
 
+export type Runner = (args: string[], timeoutMs: number) => Promise<string>;
+
 function run(args: string[], timeoutMs: number): Promise<string> {
   return new Promise((resolve, reject) => {
     // --ignore-config: a yt-dlp config file could otherwise add --exec. "--" ends the options.
@@ -41,6 +43,13 @@ function run(args: string[], timeoutMs: number): Promise<string> {
       code === 0 ? resolve(out) : reject(new YoutubeError("unavailable"));
     });
   });
+}
+
+export async function firstVideo(query: string, runner: Runner = run): Promise<{ id: string; title: string }> {
+  const out = await runner(["--flat-playlist", "--print", "%(id)s\t%(title)s", "--", `ytsearch1:${query}`], 20_000);
+  const [id, ...title] = (out.split("\n")[0] ?? "").split("\t");
+  if (!ID.test(id)) throw new YoutubeError("unavailable");
+  return { id, title: title.join("\t").trim().slice(0, 200) };
 }
 
 const TYPES: Record<string, string> = { ".m4a": "audio/mp4", ".webm": "audio/webm",

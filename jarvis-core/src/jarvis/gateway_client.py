@@ -30,14 +30,28 @@ def _check_local(url: str) -> None:
 def post(path: str, timeout: float, json: dict | None = None) -> httpx.Response:
     """POST to the gateway. Raises GatewayError with kind: offline, busy, setup, notfound, upstream,
     bad."""
+    return _request(lambda url, **options: httpx.post(url, json=json, **options), path, timeout)
+
+
+def post_audio(path: str, timeout: float, wav: bytes) -> httpx.Response:
+    def send(url, headers, **options):
+        return httpx.post(url, content=wav, headers={**headers, "Content-Type": "audio/wav"}, **options)
+    return _request(send, path, timeout)
+
+
+def get(path: str, timeout: float) -> httpx.Response:
+    return _request(httpx.get, path, timeout)
+
+
+def _request(send, path: str, timeout: float) -> httpx.Response:
     secret = token()
     if not secret:
         raise GatewayError("setup")
     url = base_url() + path
     _check_local(url)
     try:
-        response = httpx.post(url, json=json, timeout=timeout, follow_redirects=False,
-                              headers={config.TOKEN_HEADER: secret})
+        response = send(url, timeout=timeout, follow_redirects=False,
+                        headers={config.TOKEN_HEADER: secret})
     except httpx.HTTPError:
         raise GatewayError("offline") from None
     if response.status_code == 200:

@@ -49,7 +49,8 @@ export function ProviderDialog({ open, catalog, editing, onClose, onSaved }: {
 
   useEffect(() => {
     if (!open) return;
-    const current = editing ? catalog.find((p) => p.id === editing.preset) ?? null : null;
+    const current = editing ? catalog.find((p) => p.id === editing.preset)
+      ?? catalog.find((p) => editing.source === 'environment' && p.kind === editing.kind) ?? null : null;
     setPreset(current);
     setLabel(editing?.label ?? '');
     setBaseUrl(editing?.baseUrl ?? '');
@@ -59,8 +60,26 @@ export function ProviderDialog({ open, catalog, editing, onClose, onSaved }: {
 
   const pick = (p: Preset) => { setPreset(p); setLabel(p.name); setBaseUrl(p.baseUrl); setError(''); };
 
+  const fromEnv = editing?.source === 'environment';
+
+  const run = async (change: () => Promise<void>) => {
+    setBusy(true);
+    setError('');
+    try {
+      await change();
+      setApiKey('');
+    } catch (e) {
+      setError(e instanceof RequestError ? e.message : 'That did not work.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resetKey = () => editing && run(async () => onSaved(await modelsApi.update(editing.id, { resetKey: true }), editing.id));
+
   const save = async () => {
     if (!preset) return;
+    if (fromEnv && editing) return run(async () => onSaved(await modelsApi.update(editing.id, { apiKey }), editing.id));
     setBusy(true);
     setError('');
     try {
@@ -78,14 +97,22 @@ export function ProviderDialog({ open, catalog, editing, onClose, onSaved }: {
     }
   };
 
-  const title = editing ? `Edit ${editing.label}` : preset ? `Add ${preset.name}` : 'Add a model provider';
+  const title = fromEnv ? `Change the API key of ${editing?.label}` : editing ? `Edit ${editing.label}` : preset ? `Add ${preset.name}` : 'Add a model provider';
   return (
     <Dialog open={open} title={title} onClose={onClose}>
       {!preset ? <Gallery catalog={catalog} onPick={pick} /> : (
         <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); save(); }}>
-          <p className="text-[13px] leading-relaxed text-fg-muted">{preset.description}</p>
-          <Field label="Name">{(id) => <Input id={id} value={label} onChange={(e) => setLabel(e.target.value)} maxLength={40} required />}</Field>
-          {preset.baseUrlEditable && (
+          {fromEnv ? (
+            <p className="text-[13px] leading-relaxed text-fg-muted">
+              The new key is stored encrypted on this Mac and used instead of the one in your shell profile.
+            </p>
+          ) : (
+            <>
+              <p className="text-[13px] leading-relaxed text-fg-muted">{preset.description}</p>
+              <Field label="Name">{(id) => <Input id={id} value={label} onChange={(e) => setLabel(e.target.value)} maxLength={40} required />}</Field>
+            </>
+          )}
+          {preset.baseUrlEditable && !fromEnv && (
             <Field label="Base URL" hint={preset.where === 'local' ? 'The address the local server listens on.' : 'https, unless the server is on this Mac.'}>
               {(id) => <Input id={id} value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://…/v1" spellCheck={false} required className="font-mono" />}
             </Field>
@@ -93,18 +120,20 @@ export function ProviderDialog({ open, catalog, editing, onClose, onSaved }: {
           {preset.key !== 'none' && (
             <Field label={preset.key === 'optional' ? 'API key (optional for a server on this Mac)' : 'API key'}
                    hint={<>
-                     {editing?.keyHint ? `Leave empty to keep the current key (${editing.keyHint}). ` : 'Stored encrypted on this Mac; it is never shown again. '}
+                     {fromEnv ? `Current key ${editing?.keyHint ?? 'not set'}. ` : editing?.keyHint ? `Leave empty to keep the current key (${editing.keyHint}). ` : 'Stored encrypted on this Mac; it is never shown again. '}
                      {preset.keyUrl && <a href={preset.keyUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-accent hover:underline">Get a key<ExternalLink className="h-3 w-3" /></a>}
                    </>}>
               {(id) => <Input id={id} type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)}
-                              autoComplete="off" spellCheck={false} required={preset.key === 'required' && !editing}
-                              placeholder={editing?.keyHint ? 'Unchanged' : 'Paste the key'} className="font-mono" />}
+                              autoComplete="off" spellCheck={false} required={(preset.key === 'required' && !editing) || fromEnv}
+                              placeholder={editing?.keyHint && !fromEnv ? 'Unchanged' : 'Paste the new key'} className="font-mono" />}
             </Field>
           )}
           {error && <Notice tone="bad">{error}</Notice>}
           <div className="flex items-center justify-between pt-1">
-            {!editing ? <Button type="button" variant="ghost" onClick={() => setPreset(null)}><ArrowLeft className="h-3.5 w-3.5" />Back</Button> : <span />}
-            <Button type="submit" variant="primary" busy={busy}>{editing ? 'Save' : 'Add provider'}</Button>
+            {!editing ? <Button type="button" variant="ghost" onClick={() => setPreset(null)}><ArrowLeft className="h-3.5 w-3.5" />Back</Button>
+              : fromEnv && editing.keyFromPage ? <Button type="button" variant="ghost" onClick={resetKey} disabled={busy}>Use the shell profile key again</Button>
+              : <span />}
+            <Button type="submit" variant="primary" busy={busy}>{fromEnv ? 'Save key' : editing ? 'Save' : 'Add provider'}</Button>
           </div>
         </form>
       )}

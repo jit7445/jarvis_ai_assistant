@@ -79,7 +79,7 @@ def test_default_allowlist_has_no_banned_app():
     ("open up System Settings", "That app isn't on my list, so I didn't open it."),
     (" Open my Chrome.", "Opening Google Chrome."),
     ("open my chrome browser", "Opening Google Chrome."),
-    ("open Google", "Opening Google Chrome."),
+    ("open Google", "Opening Google."),
     ("open crome", "Opening Google Chrome."),
 ])
 def test_executor_replies(text, spoken):

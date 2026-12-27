@@ -6,9 +6,9 @@ import time
 
 import httpx
 import numpy as np
-from scipy.io.wavfile import write
 
 from jarvis import config
+from jarvis.audio.wav import write
 
 
 class ServerUnavailable(Exception):

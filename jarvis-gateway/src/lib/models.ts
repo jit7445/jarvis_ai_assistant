@@ -26,6 +26,8 @@ export interface Provider {
   keyHint: string | null;
   keyNeeded: boolean;
   envModel?: string;
+  /** The shell-profile provider's key was replaced on this page. */
+  keyFromPage?: boolean;
 }
 
 export interface ModelChoice { providerId: string; model: string }
@@ -77,7 +79,7 @@ export const modelsApi = {
   load: loadView,
   add: (input: { preset: string; label?: string; baseUrl?: string; apiKey?: string }) =>
     request<ModelsView & { id: string }>('POST', '/providers', input),
-  update: (id: string, input: { label?: string; baseUrl?: string; apiKey?: string }) =>
+  update: (id: string, input: { label?: string; baseUrl?: string; apiKey?: string; resetKey?: boolean }) =>
     request<ModelsView>('PATCH', `/providers/${encodeURIComponent(id)}`, input),
   remove: (id: string) => request<ModelsView>('DELETE', `/providers/${encodeURIComponent(id)}`),
   discover: (id: string) => request<{ models: string[] }>('POST', `/providers/${encodeURIComponent(id)}/discover`),

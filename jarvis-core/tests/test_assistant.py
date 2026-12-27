@@ -139,8 +139,8 @@ def test_clean_removes_sound_labels(raw, cleaned):
         assert parse_answer(clean(raw)) is True
 
 
-@pytest.mark.parametrize("heard", [" Stop Jarvis.", " Close Jarvis.", " Goodbye.", " Stop."])
-def test_stop_says_goodbye_and_quits(heard, workspace):
+@pytest.mark.parametrize("heard", [" Quit Jarvis.", " Close Jarvis.", " Shut down.", " Quit."])
+def test_quit_says_goodbye_and_quits(heard, workspace):
     fake = Fake(heard)
     quits = []
     hooks = fake.hooks()
@@ -148,6 +148,19 @@ def test_stop_says_goodbye_and_quits(heard, workspace):
     assistant.handle(SPEECH, hooks)
     assert fake.spoken == ["Goodbye."]
     assert quits == [True]
+    assert list(workspace.iterdir()) == []
+
+
+@pytest.mark.parametrize("heard", [" Stop Jarvis.", " Stop.", " Goodbye.", " That's all.", " Never mind."])
+def test_stop_ends_the_conversation_without_quitting(heard, workspace):
+    fake = Fake(heard)
+    quits, ends = [], []
+    hooks = fake.hooks()
+    hooks.quit = lambda: quits.append(True)
+    hooks.end = lambda: ends.append(True)
+    assistant.handle(SPEECH, hooks)
+    assert fake.spoken == ["Okay."]
+    assert (quits, ends) == ([], [True])
     assert list(workspace.iterdir()) == []
 
 

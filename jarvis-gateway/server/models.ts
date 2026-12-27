@@ -5,7 +5,7 @@ import { type Kind, KINDS, PRESETS, presetById } from "./providers/catalog.ts";
 import { listModels } from "./providers/discover.ts";
 import { checkedUrl, type Connection, createLLM, DEFAULT_OLLAMA_CONTEXT, isLocal,
          ProviderSetupError } from "./providers/index.ts";
-import { readJson, Serial, writePrivate } from "./store/files.ts";
+import { readJson, serialFor, writePrivate } from "./store/files.ts";
 import { SecretStore } from "./store/secrets.ts";
 
 export const ENV_ID = "env";
@@ -40,6 +40,8 @@ export interface ProviderView extends ProviderConfig {
   keyNeeded: boolean;
   /** The model the environment names, for the environment provider. */
   envModel?: string;
+  /** The environment provider's key was replaced on the Models page. */
+  keyFromPage?: boolean;
 }
 
 /** A refusal the page shows as is: the user gave something that cannot work. */
@@ -84,7 +86,6 @@ type Factory = (c: Connection) => LLM;
 /** The model settings, the keys, and the model Jarvis uses right now. */
 export class ModelService {
   private settings: ModelSettings = structuredClone(EMPTY);
-  private serial = new Serial();
   private file: string;
   private clients = new Map<string, LLM>();
   private keyCache = new Map<string, string | undefined>();
@@ -103,11 +104,12 @@ export class ModelService {
       fallbacks: models.fallbacks ?? [],
     };
     for (const p of this.settings.providers) this.keyCache.set(p.id, await this.secrets.get(p.id));
+    if (this.env) this.keyCache.set(ENV_ID, await this.secrets.get(ENV_ID));
   }
 
   private async persist(): Promise<void> {
     const snapshot = structuredClone(this.settings);
-    await this.serial.run(async () => {
+    await serialFor(this.file).run(async () => {
       const existing = (await readJson<Record<string, unknown>>(this.file)) ?? {};
       await writePrivate(this.file, JSON.stringify({ ...existing, models: snapshot }, null, 2));
     });
@@ -127,7 +129,8 @@ export class ModelService {
       providers.unshift({
         id: ENV_ID, kind: this.env.kind, preset: preset?.id ?? this.env.kind,
         label: `${preset?.name ?? this.env.kind} (shell profile)`, baseUrl: this.env.baseUrl,
-        source: "environment", keyHint: SecretStore.hint(this.env.apiKey), keyNeeded: false, envModel: this.env.model,
+        source: "environment", keyHint: SecretStore.hint(this.keyCache.get(ENV_ID) ?? this.env.apiKey), keyNeeded: false,
+        envModel: this.env.model, keyFromPage: Boolean(this.keyCache.get(ENV_ID)),
       });
     }
     const { primary, fallbacks, temperature, ollamaContext } = this.settings;
@@ -175,7 +178,25 @@ export class ModelService {
     return provider.id;
   }
 
-  async updateProvider(id: string, input: { label?: unknown; baseUrl?: unknown; apiKey?: unknown }) {
+  /** The shell-profile model keeps its provider and address; only its key can be replaced here,
+   * and the profile's own key comes back when the replacement is removed. */
+  private async updateEnvKey(input: { apiKey?: unknown; resetKey?: unknown }) {
+    if (!this.env) throw new ModelInputError("That provider no longer exists.");
+    if (this.env.kind === "ollama") throw new ModelInputError("Ollama needs no API key.");
+    if (input.resetKey === true) {
+      await this.secrets.remove(ENV_ID);
+      this.keyCache.delete(ENV_ID);
+    } else {
+      if (input.apiKey === undefined || input.apiKey === "") throw new ModelInputError("Paste the new API key.");
+      const key = checkKey(input.apiKey);
+      await this.secrets.set(ENV_ID, key);
+      this.keyCache.set(ENV_ID, key);
+    }
+    await this.persist();
+  }
+
+  async updateProvider(id: string, input: { label?: unknown; baseUrl?: unknown; apiKey?: unknown; resetKey?: unknown }) {
+    if (id === ENV_ID) return this.updateEnvKey(input);
     const provider = this.settings.providers.find((p) => p.id === id);
     if (!provider) throw new ModelInputError("That provider no longer exists.");
     const preset = presetById(provider.preset);
@@ -249,13 +270,27 @@ export class ModelService {
 
   get temperature(): number { return this.settings.temperature; }
 
+  /** For Gemini Live dictation: the shell profile's Gemini key first, then the first saved one. */
+  geminiKey(): string | null {
+    if (this.env?.kind === "gemini") {
+      const key = this.keyCache.get(ENV_ID) ?? this.env.apiKey;
+      if (key) return key;
+    }
+    for (const p of this.settings.providers) {
+      const key = p.kind === "gemini" ? this.keyCache.get(p.id) : undefined;
+      if (key) return key;
+    }
+    return null;
+  }
+
   // Using models
 
   /** Primary first, then fallbacks; the shell-profile model when nothing has been chosen. */
   chain(): ModelChoice[] {
-    const picked = [this.settings.primary, ...this.settings.fallbacks]
+    // No primary chosen means the shell-profile model, with the fallbacks still behind it.
+    const primary = this.settings.primary ?? (this.env ? { providerId: ENV_ID, model: this.env.model } : null);
+    const picked = [primary, ...this.settings.fallbacks]
       .filter((c): c is ModelChoice => c !== null && this.hasProvider(c.providerId));
-    if (picked.length === 0 && this.env) return [{ providerId: ENV_ID, model: this.env.model }];
     const seen = new Set<string>();
     return picked.filter((c) => !seen.has(`${c.providerId}|${c.model}`) && seen.add(`${c.providerId}|${c.model}`));
   }
@@ -265,7 +300,8 @@ export class ModelService {
       if (!this.env) throw new LLMError("setup");
       // JARVIS_OLLAMA_CONTEXT, when set in the shell profile, wins for the shell-profile model.
       const fromProfile = this.env.contextTokens !== DEFAULT_OLLAMA_CONTEXT;
-      return { ...this.env, model: c.model, contextTokens: fromProfile ? this.env.contextTokens : this.settings.ollamaContext };
+      return { ...this.env, model: c.model, apiKey: this.keyCache.get(ENV_ID) ?? this.env.apiKey,
+               contextTokens: fromProfile ? this.env.contextTokens : this.settings.ollamaContext };
     }
     const p = this.settings.providers.find((x) => x.id === c.providerId);
     if (!p) throw new LLMError("setup");

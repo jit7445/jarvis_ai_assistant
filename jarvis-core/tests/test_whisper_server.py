@@ -1,5 +1,3 @@
-import subprocess
-
 import httpx
 import numpy as np
 import pytest

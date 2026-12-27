@@ -10,7 +10,20 @@ WHISPER_CLI = CORE_DIR / "whisper.cpp" / "build" / "bin" / "whisper-cli"
 # Kept running with the model loaded, so a command does not pay the load cost each time.
 WHISPER_SERVER = CORE_DIR / "whisper.cpp" / "build" / "bin" / "whisper-server"
 WHISPER_SERVER_START_SECONDS = 60.0
-WHISPER_MODEL = CORE_DIR / "whisper.cpp" / "models" / "ggml-base.en.bin"
+WHISPER_MODELS = CORE_DIR / "whisper.cpp" / "models"
+
+
+def _whisper_model(env=os.environ) -> Path:
+    """JARVIS_WHISPER_MODEL (such as base.en) when set; else small.en, which hears names far
+    better for about half a second more per command, when it has been downloaded; else base.en."""
+    named = env.get("JARVIS_WHISPER_MODEL", "").strip()
+    if named:
+        return WHISPER_MODELS / f"ggml-{named.removeprefix('ggml-').removesuffix('.bin')}.bin"
+    small = WHISPER_MODELS / "ggml-small.en.bin"
+    return small if small.exists() else WHISPER_MODELS / "ggml-base.en.bin"
+
+
+WHISPER_MODEL = _whisper_model()
 SAMPLE_RATE = 16000
 # Without this, base.en splits "Jarvis, create" into "Jarv is created". Names in it are deliberately
 # not ones the user is likely to say, so they don't bias real folder names. Tested on silence and
@@ -18,7 +31,8 @@ SAMPLE_RATE = 16000
 WHISPER_PROMPT = (
     "Jarvis, create a folder called Projects. Jarvis, make a note called groceries. "
     "Jarvis, read me groceries. Jarvis, what's in my workspace? Jarvis, open Safari. "
-    "Jarvis, open the demo repo in VS Code. Jarvis, tell Claude to add tests."
+    "Jarvis, open the demo repo in VS Code. Jarvis, tell Claude to add tests. "
+    "Jarvis, play a song on YouTube. Next. Pause. Scroll down. Open reels. Start typing."
 )
 
 # Spoken name (lowercase) to the macOS app it opens. Only you edit this; no command can change it.
@@ -35,6 +49,66 @@ ALLOWED_APPS = {
 # Refused even if added above: any of these gives a voice command shell or system access.
 BANNED_APPS = {"terminal", "iterm", "iterm2", "script editor", "keychain access", "system settings",
                "system preferences", "automator", "shortcuts", "console", "activity monitor"}
+
+# Browser actions. Sites are a fixed list: a spoken name never becomes a URL by itself.
+BROWSER = "Google Chrome"
+SITES = {
+    "youtube": "https://www.youtube.com",
+    "google": "https://www.google.com",
+    "gmail": "https://mail.google.com",
+    "google maps": "https://www.google.com/maps",
+    "maps": "https://www.google.com/maps",
+    "github": "https://github.com",
+    "wikipedia": "https://en.wikipedia.org",
+    "linkedin": "https://www.linkedin.com",
+    "chatgpt": "https://chatgpt.com",
+    "claude": "https://claude.ai",
+    "amazon": "https://www.amazon.in",
+    "netflix": "https://www.netflix.com",
+    "spotify": "https://open.spotify.com",
+    "twitter": "https://x.com",
+    "x": "https://x.com",
+    "reddit": "https://www.reddit.com",
+    "stack overflow": "https://stackoverflow.com",
+    "instagram": "https://www.instagram.com/",
+    "instagram reels": "https://www.instagram.com/reels/",
+    "reels": "https://www.instagram.com/reels/",
+    "youtube shorts": "https://www.youtube.com/shorts/",
+    "shorts": "https://www.youtube.com/shorts/",
+}
+# {q} is the search text, URL-encoded.
+SEARCH_URLS = {
+    "youtube": "https://www.youtube.com/results?search_query={q}",
+    "google": "https://www.google.com/search?q={q}",
+    "google maps": "https://www.google.com/maps/search/{q}",
+    "maps": "https://www.google.com/maps/search/{q}",
+    "github": "https://github.com/search?q={q}",
+    "wikipedia": "https://en.wikipedia.org/w/index.php?search={q}",
+    "amazon": "https://www.amazon.in/s?k={q}",
+    "linkedin": "https://www.linkedin.com/search/results/all/?keywords={q}",
+    "reddit": "https://www.reddit.com/search/?q={q}",
+    "stack overflow": "https://stackoverflow.com/search?q={q}",
+    "spotify": "https://open.spotify.com/search/{q}",
+    "netflix": "https://www.netflix.com/search?q={q}",
+    "x": "https://x.com/search?q={q}",
+    "twitter": "https://x.com/search?q={q}",
+}
+# Typing goes only to these apps, checked in the same script that types, so focus can't move between.
+TYPE_APPS = ("Google Chrome", "Safari")
+MAX_TYPED_CHARS = 500
+
+# Live typing ("start typing"): which engine hears the words is chosen on the dashboard, and
+# whisper (on this Mac, already running) when the gateway can't say.
+DICTATION_ENGINES = ("apple", "whisper", "gemini", "model")
+DEFAULT_DICTATION_ENGINE = "whisper"
+# Built by jarvis-core/dictation-helper/build.sh; see that script for why it lives here.
+DICTATE_HELPER = Path(os.environ.get("JARVIS_DICTATE_HELPER") or
+                      Path.home() / "Library" / "Application Support" / "Jarvis" / "bin" / "jarvis-dictate")
+DICTATION_SILENCE_SECONDS = 30.0
+DICTATION_MAX_SECONDS = 15 * 60
+DICTATION_MAX_CHARS = 5000
+# osascript takes about a fifth of a second per call, so the page is updated at most this often.
+DICTATION_TYPE_INTERVAL = 0.3
 
 # Two local services (Phase 10). Core owns the Mac and makes no internet request; the gateway
 # owns the network (the language model, Wikipedia, YouTube) and the browser UI. Both bind to 127.0.0.1 and

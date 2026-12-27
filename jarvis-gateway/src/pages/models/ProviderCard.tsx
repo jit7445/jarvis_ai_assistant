@@ -39,18 +39,22 @@ export function ProviderCard({ provider, preset, found, suggested, test, discove
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="truncate text-[14.5px] font-semibold">{provider.label}</h3>
             <Badge tone={where === 'local' ? 'accent' : 'neutral'}>{where === 'local' ? 'On this Mac' : 'Cloud'}</Badge>
-            {fromEnv && <Badge>Shell profile</Badge>}
+            {fromEnv && <Badge>{provider.keyFromPage ? 'Key replaced here' : 'Shell profile'}</Badge>}
           </div>
           <p className="mt-0.5 truncate font-mono text-[11.5px] text-fg-subtle">
             {provider.baseUrl || preset?.name || provider.kind}
           </p>
         </div>
-        {!fromEnv && (
-          <div className="flex shrink-0 gap-0.5">
-            <button onClick={onEdit} aria-label={`Edit ${provider.label}`} className="grid h-7 w-7 place-items-center rounded-md text-fg-subtle hover:bg-surface-2 hover:text-fg"><Pencil className="h-3.5 w-3.5" /></button>
+        <div className="flex shrink-0 gap-0.5">
+          {(!fromEnv || provider.kind !== 'ollama') && (
+            <button onClick={onEdit} aria-label={fromEnv ? `Change the API key of ${provider.label}` : `Edit ${provider.label}`}
+                    title={fromEnv ? 'Change the API key' : 'Edit'}
+                    className="grid h-7 w-7 place-items-center rounded-md text-fg-subtle hover:bg-surface-2 hover:text-fg"><Pencil className="h-3.5 w-3.5" /></button>
+          )}
+          {!fromEnv && (
             <button onClick={onRemove} aria-label={`Remove ${provider.label}`} className="grid h-7 w-7 place-items-center rounded-md text-fg-subtle hover:bg-bad/10 hover:text-bad"><Trash2 className="h-3.5 w-3.5" /></button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-2 text-[12.5px] text-fg-muted">

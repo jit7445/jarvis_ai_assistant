@@ -19,7 +19,8 @@ _NOT_NAME = (r"(?!(?:saying|that|which|with|containing|about|reading|new|a|an|th
 _PREFIX = re.compile(
     r"^(?:(?:hey|hi|hello|ok|okay)\s+)?jarvis\b[\s,.!:]*"
     r"|^(?:please|can you|could you|would you|will you|go ahead and|i want you to|i'd like you to"
-    r"|i would like you to|let's|lets|kindly)\s+",
+    r"|and then|and|also|then|okay|ok|now|so"
+    r"|i would like you to|let's|lets|kindly)[\s,]+",
     re.IGNORECASE,
 )
 _SUFFIX = re.compile(r"(?:[\s,]+(?:please|jarvis|thanks|thank you|for me|now|right now))+$",
@@ -30,6 +31,10 @@ _VSCODE = r"(?:(?:v\.? ?s\.?|b\.? ?s\.?|visual studio|visual) ?code|vscode|code)
 _CLAUDE = r"(?:claude|claud|cloud|clod|clawed)(?: code)?"
 _VIDEO = r"(?:youtube |yt )?video"
 _NOTES = r"(?:make|take|write|create|save|give|get)(?: me)? (?:some |a |the )?(?:notes?|summary)"
+
+_SITE = (r"(?:the )?(?P<site>" + "|".join(re.escape(k) for k in sorted(config.SITES, key=len, reverse=True))
+         + r")(?:\.com)?(?: website| site)?")
+_IN_BROWSER = r"(?: (?:in|on|using|with) (?:google )?chrome| (?:in|on) (?:the |my )?browser)?"
 
 _PATTERNS: list[tuple[re.Pattern[str], str]] = [
     # coding with Claude Code in VS Code
@@ -108,6 +113,45 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
      r"|^what does (?:the |my )?(?:note )?(?:called |named )?(?P<name2>.+?)(?: note)? say$"
      r"|^(?:show|open) (?:me )?(?:the |my )?note (?:called |named )?(?P<name3>.+)$",
      "fs.read_file"),
+    # live typing, before "type ..." would take "what I say" as the text
+    (rf"^(?:start|begin) (?:live )?(?:typing|dictation|dictating)(?: (?:mode|for me))?{_IN_BROWSER}$"
+     rf"|^(?:type|write) (?:down )?(?:what|whatever|everything) i (?:say|speak|tell you)"
+     rf"{_IN_BROWSER}$"
+     r"|^(?:dictate|dictation|dictation mode|live typing|take (?:a )?dictation)$",
+     "dictation.start"),
+    # media: reels and shorts, playing, moving between clips, pausing
+    (r"^(?:open|play|show(?: me)?|watch|start|go to|scroll)(?: through)?(?: some| the| my)? "
+     r"(?P<site>instagram reels|youtube shorts|reels|shorts)(?: on instagram| on youtube)?"
+     rf"{_IN_BROWSER}$"
+     r"|^(?:open|play|show(?: me)?|watch|start)(?: some| the| my)? (?P<site2>reels|shorts) on "
+     r"(?:instagram|youtube)$", "browser.open_site"),
+    (r"^(?:pause|play|resume|unpause|continue|continue playing|keep playing)"
+     r"(?: (?:it|this|that|the (?:video|song|music|reel|short|tune|track)|playing))?$"
+     r"|^stop (?:the |this )?(?:video|song|music|reel|short)$|^play (?:it )?again$", "browser.pause"),
+    (r"^(?:next|skip|swipe|swipe up|scroll|move on|go next|go to the next(?: one)?"
+     r"|(?:next|skip)(?: (?:one|reel|video|short|song|clip|post|this|it|this one))+)$",
+     "browser.next"),
+    (r"^(?:previous|go back|back|swipe down|scroll back|last one"
+     r"|previous (?:one|reel|video|short|song|clip|post))$", "browser.previous"),
+    (r"^(?:scroll|swipe|move|go) (?P<direction>down|up)(?: (?:a bit|more|the page|please))?$",
+     "browser.scroll"),
+    (rf"^(?:play|put on|start playing)(?: me)? (?P<query>.+?) (?:on|in|from) (?:youtube|you tube)"
+     rf"{_IN_BROWSER}$", "browser.play"),
+    # the browser: searching a site, opening one, typing, Enter
+    (rf"^(?:search|look up|find|play|look for|show me)(?: for)? (?P<query>.+?) (?:on|in|from) {_SITE}"
+     rf"{_IN_BROWSER}$", "browser.search"),
+    (rf"^(?:open |go to |launch )?{_SITE}{_IN_BROWSER},? (?:and )?(?:then )?"
+     rf"(?:search|look up|find|play|look for)(?: for)? (?P<query>.+)$", "browser.search"),
+    (rf"^search {_SITE} for (?P<query>.+)$", "browser.search"),
+    (rf"^(?:open|go to|launch|visit|load|bring up|show me|take me to) (?:up )?{_SITE}{_IN_BROWSER}$",
+     "browser.open_site"),
+    (rf"^type (?:out |in )?(?P<text>.+?){_IN_BROWSER}$"
+     rf"|^(?:write|enter) (?P<text2>.+?) (?:in|into) (?:google )?chrome$", "browser.type"),
+    (r"^(?:click|go|tap|focus)(?: on| to| in| into)? (?:the )?(?:search|address)(?: bar| box| field)?$",
+     "browser.focus_search"),
+    (r"^(?:press|hit|push) (?:the )?(?:enter|return)(?: key)?$|^(?:submit|send) (?:it|that)$",
+     "browser.enter"),
+    (r"^(?:play|put on|start playing)(?: me)? (?P<query>.+)$", "browser.play"),
     # research
     (r"^(?:look up|research|find out about|find out|read up on|look into|search for"
      r"|search (?:the web|online|wikipedia) for|google)"

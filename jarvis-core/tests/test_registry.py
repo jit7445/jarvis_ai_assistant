@@ -31,7 +31,9 @@ def test_invalid_intents_are_refused(intent):
 
 def test_registry_has_exactly_the_planned_tools():
     assert set(TOOLS) == {"fs.make_dir", "fs.write_file", "fs.read_file", "fs.list_dir", "fs.delete", "fs.delete_all",
-                           "app.open", "web.research",
+                           "app.open", "web.research", "browser.open_site", "browser.search",
+                           "browser.type", "browser.enter", "browser.focus_search", "browser.play", "browser.next",
+                           "browser.previous", "browser.scroll", "browser.pause", "dictation.start",
                            "video.notes_current", "video.notes_file",
                            "video.notes_live", "video.notes_stop",
                            "code.open_repo", "code.ask_claude", "code.review", "code.accept",

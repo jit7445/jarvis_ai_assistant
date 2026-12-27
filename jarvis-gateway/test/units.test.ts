@@ -2,10 +2,15 @@ import "./helpers.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { type LLM, LLMError, parseJsonReply, Planner, summarise, withoutThinking } from "../server/llm.ts";
-import { chooseProvider, llmFromEnvironment, ProviderSetupError } from "../server/providers/index.ts";
+import { chooseProvider, createLLM, environmentConnection, ProviderSetupError } from "../server/providers/index.ts";
+
+const llmFromEnvironment = (env: Record<string, string | undefined>) => {
+  const connection = environmentConnection(env);
+  return connection ? createLLM(connection) : null;
+};
 import { sameOrigin, sameToken } from "../server/security.ts";
 import { search } from "../server/wiki.ts";
-import { canonical } from "../server/youtube.ts";
+import { canonical, firstVideo, YoutubeError } from "../server/youtube.ts";
 
 describe("youtube links", () => {
   for (const [url, out] of [
@@ -16,6 +21,28 @@ describe("youtube links", () => {
   for (const url of ["https://evil.com/watch?v=jNQXAC9IVRw", "https://youtube.com.evil.com/watch?v=jNQXAC9IVRw",
                      "https://www.youtube.com/watch?v=--exec=ls", "file:///etc/passwd", "", null, 42]) {
     it(`refuses ${String(url)}`, () => assert.equal(canonical(url), null));
+  }
+});
+
+describe("first youtube video", () => {
+  const fake = (out: string, seen: string[][] = []) => async (args: string[]) => { seen.push(args); return out; };
+  it("parses the first line", async () => {
+    const seen: string[][] = [];
+    const video = await firstVideo("-rf me", fake("jNQXAC9IVRw\t  Me at the zoo \nabcdefghijk\tOther\n", seen));
+    assert.deepEqual(video, { id: "jNQXAC9IVRw", title: "Me at the zoo" });
+    const args = seen[0];
+    assert.equal(args[args.indexOf("ytsearch1:-rf me") - 1], "--");
+    assert.equal(args.at(-1), "ytsearch1:-rf me");
+  });
+  it("caps the title", async () => {
+    const video = await firstVideo("q", fake(`jNQXAC9IVRw\t${"t".repeat(300)}\n`));
+    assert.equal(video.title.length, 200);
+  });
+  for (const out of ["--exec=ls\tEvil\n", "short\tTitle\n", "", "\n"]) {
+    it(`refuses ${JSON.stringify(out)}`, async () => {
+      await assert.rejects(firstVideo("q", fake(out)),
+        (e) => e instanceof YoutubeError && e.kind === "unavailable");
+    });
   }
 });
 

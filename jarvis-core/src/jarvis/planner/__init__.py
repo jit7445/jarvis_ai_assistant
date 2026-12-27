@@ -2,7 +2,7 @@ from typing import Any, Protocol
 
 
 class Planner(Protocol):
-    def propose(self, transcript: str) -> Any:
+    def propose(self, transcript: str, context: str | None = None) -> Any:
         """The model's parsed JSON reply. Untrusted: validate before use."""
 
 

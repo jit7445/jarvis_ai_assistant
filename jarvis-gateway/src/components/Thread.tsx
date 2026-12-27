@@ -10,7 +10,7 @@ const QUICK = [
   { icon: FileText, text: 'Make a note called ideas saying ship it' },
   { icon: BookOpen, text: 'Look up black holes and save me a note' },
   { icon: Clapperboard, text: 'Make notes from this video' },
-  { icon: AppWindow, text: 'Open Safari' },
+  { icon: AppWindow, text: 'Search lofi music on YouTube' },
 ];
 
 const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });

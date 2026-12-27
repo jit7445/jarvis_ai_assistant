@@ -12,10 +12,9 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
-import warnings
 
 import numpy as np
-from scipy.io.wavfile import read
+from jarvis.audio.wav import read
 
 from jarvis import config
 from jarvis.core import assistant
@@ -25,8 +24,6 @@ from jarvis.speech.server import WhisperServer
 from jarvis.tools import apps
 
 VOICE = "Samantha"
-# say writes an extra chunk scipy does not know; the audio itself is fine.
-warnings.filterwarnings("ignore", message="Chunk")
 
 
 def speech(text: str, folder: Path) -> np.ndarray:

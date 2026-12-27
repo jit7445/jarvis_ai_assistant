@@ -34,3 +34,13 @@ export class Serial {
     return next;
   }
 }
+
+const serials = new Map<string, Serial>();
+
+/** The one Serial for a file, so every writer that merges into it takes its turn. */
+export function serialFor(file: string): Serial {
+  const key = path.resolve(file);
+  let serial = serials.get(key);
+  if (!serial) serials.set(key, serial = new Serial());
+  return serial;
+}

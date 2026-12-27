@@ -6,12 +6,10 @@ class GatewayPlanner:
     """The language model, reached through the gateway. The reply comes back raw and is checked here, in
     core, exactly as before: the gate never moves."""
 
-    model = "the language model via the gateway"
-
-    def propose(self, transcript: str):
+    def propose(self, transcript: str, context: str | None = None):
+        body = {"text": transcript} if not context else {"text": transcript, "context": context}
         try:
-            response = gateway_client.post("/plan", config.PLANNER_TIMEOUT_SECONDS,
-                                           json={"text": transcript})
+            response = gateway_client.post("/plan", config.PLANNER_TIMEOUT_SECONDS, json=body)
         except gateway_client.GatewayError as error:
             if error.kind == "busy":
                 raise PlannerBusy() from None

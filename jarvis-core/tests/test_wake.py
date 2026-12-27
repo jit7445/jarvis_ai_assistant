@@ -3,7 +3,7 @@ import pytest
 
 from jarvis.audio.listener import BLOCK, Segmenter
 from jarvis.core.router import route
-from jarvis.core.wake import is_stop, split_wake
+from jarvis.core.wake import ends_conversation, find_wake, is_quit, split_wake
 
 rng = np.random.default_rng(0)
 
@@ -55,23 +55,24 @@ def test_wake_then_router():
 
 def test_segmenter_cuts_one_utterance_with_pre_roll():
     seg = Segmenter()
-    stream = blocks(2, 15) + blocks(1.5, 3000) + blocks(1, 15)
+    stream = blocks(2, 15) + blocks(1.5, 3000) + blocks(1.5, 15)
     out = feed_all(seg, stream)
     assert len(out) == 1
     seconds = out[0].size / (BLOCK * 10)
-    assert 1.5 <= seconds <= 2.6
+    assert 1.9 <= seconds <= 3.3
 
 
 def test_segmenter_splits_two_utterances():
     seg = Segmenter()
-    stream = blocks(1, 15) + blocks(1, 3000) + blocks(1.2, 15) + blocks(1, 3000) + blocks(1, 15)
+    stream = blocks(1, 15) + blocks(1, 3000) + blocks(1.5, 15) + blocks(1, 3000) + blocks(1.5, 15)
     assert len(feed_all(seg, stream)) == 2
 
 
 def test_short_pause_inside_a_sentence_is_kept_together():
     seg = Segmenter()
-    stream = blocks(1, 15) + blocks(0.8, 3000) + blocks(0.4, 15) + blocks(0.8, 3000) + blocks(1, 15)
-    assert len(feed_all(seg, stream)) == 1
+    for pause in (0.4, 1.0):
+        stream = blocks(1, 15) + blocks(0.8, 3000) + blocks(pause, 15) + blocks(0.8, 3000) + blocks(1.5, 15)
+        assert len(feed_all(seg, stream)) == 1
 
 
 @pytest.mark.parametrize("stream", [
@@ -89,14 +90,14 @@ def test_segmenter_adapts_to_loud_room():
     feed_all(seg, blocks(4, 600))
     assert seg.threshold >= 1400
     assert feed_all(seg, blocks(2, 600)) == []
-    assert len(feed_all(seg, blocks(1, 9000) + blocks(1, 600))) == 1
+    assert len(feed_all(seg, blocks(1, 9000) + blocks(1.5, 600))) == 1
 
 
 def test_steady_noise_that_starts_later_is_learned_after_one_segment():
     seg = Segmenter()
     assert len(feed_all(seg, blocks(1.5, 15) + blocks(30, 1500))) <= 1
     assert seg.threshold > 1500
-    assert len(feed_all(seg, blocks(1, 12000) + blocks(1, 1500))) == 1
+    assert len(feed_all(seg, blocks(1, 12000) + blocks(1.5, 1500))) == 1
 
 
 def test_never_deaf_to_normal_speech_after_long_loud_sound():
@@ -114,7 +115,7 @@ def test_floor_recovers_within_seconds_after_noise_stops():
     feed_all(seg, blocks(1, 15) + blocks(30, 1500))
     feed_all(seg, blocks(3, 15))
     assert seg.threshold == 400.0
-    assert len(feed_all(seg, blocks(1, 1500) + blocks(1, 15))) == 1
+    assert len(feed_all(seg, blocks(1, 1500) + blocks(1.5, 15))) == 1
 
 
 def test_long_sentence_is_kept_not_discarded():
@@ -125,18 +126,34 @@ def test_long_sentence_is_kept_not_discarded():
 
 
 @pytest.mark.parametrize("text", [
-    " Close Jarvis.", " Stop Jarvis.", " Stop, Jarvis!", " Quit Jarvis.", " Goodbye, Jarvis.",
-    " Jarvis, stop.", " Jarvis, close.", " Hey Jarvis, shut down.", " Jervis, go to sleep.",
-    " Close the Jarvis.", " Jarvis, please stop.", " Stop Jarvis please.", " Bye bye Jarvis.",
+    " Close Jarvis.", " Quit Jarvis.", " Jarvis, close.", " Hey Jarvis, shut down.",
+    " Close the Jarvis.", " Jarvis, please quit.", " Turn off Jarvis please.", " Exit Jarvis.",
 ])
-def test_named_stop_always_works(text):
-    assert is_stop(text) and is_stop(text, addressed=True)
+def test_named_quit_always_works(text):
+    assert is_quit(text) and is_quit(text, addressed=True)
+    assert not ends_conversation(text, addressed=True)
 
 
-@pytest.mark.parametrize("text", [" Stop.", " Close.", " Goodbye!", " Quit.", " Please stop."])
-def test_bare_stop_only_when_addressed(text):
-    assert not is_stop(text)
-    assert is_stop(text, addressed=True)
+@pytest.mark.parametrize("text", [
+    " Stop Jarvis.", " Stop, Jarvis!", " Goodbye, Jarvis.", " Jarvis, stop.", " Jervis, go to sleep.",
+    " Jarvis, please stop.", " Stop Jarvis please.", " Bye bye Jarvis.", " Thank you Jarvis.",
+])
+def test_named_end_always_works(text):
+    assert ends_conversation(text) and ends_conversation(text, addressed=True)
+    assert not is_quit(text, addressed=True)
+
+
+@pytest.mark.parametrize("text", [" Stop.", " Goodbye!", " Please stop.", " That's all.", " Never mind.",
+                                  " Thank you.", " Cancel."])
+def test_bare_end_only_in_a_conversation(text):
+    assert not ends_conversation(text)
+    assert ends_conversation(text, addressed=True)
+
+
+@pytest.mark.parametrize("text", [" Close.", " Quit."])
+def test_bare_quit_only_when_addressed(text):
+    assert not is_quit(text)
+    assert is_quit(text, addressed=True)
 
 
 @pytest.mark.parametrize("text", [
@@ -146,10 +163,12 @@ def test_bare_stop_only_when_addressed(text):
     " Jarvis, open Safari.",
     " Jarvis, create a folder called stop.",
     " Bus stop Jarvis road.",
+    " Thank you for the music.",
     " [BLANK_AUDIO]", "", None,
 ])
 def test_not_a_stop(text):
-    assert not is_stop(text, addressed=True)
+    assert not is_quit(text, addressed=True)
+    assert not ends_conversation(text, addressed=True)
 
 
 
@@ -161,3 +180,18 @@ def test_heard_over_background_video(video, voice):
     assert len(heard) == 1
     feed_all(seg, blocks(2, 15))
     assert seg.threshold == 400.0
+
+
+@pytest.mark.parametrize("heard, command", [
+    ("Jarvis, open Notes", "open Notes"),
+    ("baby I love you so. Hey Jarvis, pause the video.", "pause the video."),
+    ("all night long jarvis", ""),
+    ("hello Jarvis", ""),
+])
+def test_the_name_may_come_anywhere_in_overheard_speech(heard, command):
+    assert find_wake(heard) == command
+
+
+@pytest.mark.parametrize("heard", ["open notes", "the jarvisly thing", "superjarvis rules", ""])
+def test_no_name_no_wake(heard):
+    assert find_wake(heard) is None

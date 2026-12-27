@@ -1,7 +1,7 @@
 from pathlib import Path
 
 import sounddevice as sd
-from scipy.io.wavfile import write
+from jarvis.audio.wav import write
 
 SAMPLE_RATE = 16000   # whisper.cpp expects 16 kHz
 DURATION = 5

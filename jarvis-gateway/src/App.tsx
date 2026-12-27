@@ -29,9 +29,9 @@ const Code = ({ children }: { children: string }) => (
 
 const TITLE: Record<Page, { title: string; hint: string }> = {
   assistant: { title: 'Assistant', hint: '' },
-  models: { title: 'Models', hint: 'Pick the model Jarvis plans with. Keys are encrypted on this Mac.' },
+  models: { title: 'Models', hint: '' },
   integrations: { title: 'Integrations', hint: 'What Jarvis can reach, and exactly how far each connection goes.' },
-  voice: { title: 'Voice', hint: 'Hearing and speaking both run on this Mac. No audio leaves it.' },
+  voice: { title: 'Voice', hint: '' },
   settings: { title: 'Settings', hint: 'How Jarvis looks, what it may do, and where it keeps things.' },
 };
 

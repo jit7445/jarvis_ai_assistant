@@ -92,11 +92,6 @@ export function environmentConnection(env: Env = process.env): Connection | null
   }
 }
 
-export function llmFromEnvironment(env: Env = process.env): LLM | null {
-  const connection = environmentConnection(env);
-  return connection ? createLLM(connection) : null;
-}
-
 export function checkedUrl(value: string): string {
   let url: URL;
   try {

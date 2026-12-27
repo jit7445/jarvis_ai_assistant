@@ -3,7 +3,7 @@ import subprocess
 from dataclasses import replace
 
 import sounddevice as sd
-from scipy.io.wavfile import write
+from jarvis.audio.wav import write
 
 from jarvis import config
 from jarvis.core.confirm import parse_answer

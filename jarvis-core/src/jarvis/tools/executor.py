@@ -4,9 +4,9 @@ from typing import Any
 
 from jarvis.core.intent import Intent
 from jarvis.core.result import Result
-from jarvis import coding, research, video
+from jarvis import coding, dictation, research, video
 from jarvis.video import live
-from jarvis.tools import apps, fs
+from jarvis.tools import apps, browser, fs
 from jarvis.tools.registry import InvalidIntent, check
 
 
@@ -19,6 +19,20 @@ def _open_app(args: dict[str, Any], _: bool) -> Result:
         return Result(False, "I couldn't open that app.")
 
 
+def _browser(action: Callable[[], Result]) -> Result:
+    try:
+        return action()
+    except PermissionError:
+        return Result(False, "That site isn't on my list, so I didn't open it.")
+    except (subprocess.SubprocessError, OSError):
+        return Result(False, "I couldn't open the browser.")
+
+
+def _start_dictation() -> Result:
+    dictation.request()
+    return Result(True, "Okay, I'll type what you say. Say \u201cstop typing\u201d when you're done.")
+
+
 _HANDLERS: dict[str, Callable[[dict[str, Any], bool], Result]] = {
     "fs.make_dir": lambda a, _: fs.make_dir(a["name"]),
     "fs.write_file": lambda a, confirm: fs.write_file(a["name"], a["body"], confirm),
@@ -28,6 +42,17 @@ _HANDLERS: dict[str, Callable[[dict[str, Any], bool], Result]] = {
     "fs.delete_all": lambda a, confirm: fs.delete_all(confirm),
     "app.open": _open_app,
     "web.research": lambda a, _: research.run(a["topic"]),
+    "browser.open_site": lambda a, _: _browser(lambda: browser.open_site(a["site"])),
+    "browser.search": lambda a, _: _browser(lambda: browser.search(a["site"], a["query"])),
+    "browser.type": lambda a, _: browser.type_text(a["text"]),
+    "browser.enter": lambda a, _: browser.press_enter(),
+    "browser.focus_search": lambda a, _: browser.focus_search(),
+    "browser.play": lambda a, _: _browser(lambda: browser.play(a["query"])),
+    "browser.next": lambda a, _: browser.next_item(),
+    "browser.previous": lambda a, _: browser.previous_item(),
+    "browser.scroll": lambda a, _: browser.scroll(a["direction"]),
+    "browser.pause": lambda a, _: browser.pause(),
+    "dictation.start": lambda a, _: _start_dictation(),
     "video.notes_current": lambda a, _: video.notes_current(),
     "video.notes_file": lambda a, _: video.notes_file(a["query"]),
     "video.notes_live": lambda a, _: live.start(),

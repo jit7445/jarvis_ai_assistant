@@ -69,8 +69,8 @@ function ActiveModel({ view, providers, found, discovering, onDiscover, onSaved 
             <ModelPicker label="Primary" providers={providers} value={draft.primary} found={found}
                          discovering={discovering} onDiscover={onDiscover} onChange={(primary) => set({ primary })} />
           )}
-          {!draft.primary && view.active[0] && (
-            <p className="mt-2 text-[12.5px] text-fg-subtle">Nothing chosen, so Jarvis uses the model from your shell profile.</p>
+          {!draft.primary && view.active[0]?.providerId === 'env' && (
+            <p className="mt-2 text-[12.5px] text-fg-subtle">Nothing chosen, so Jarvis uses {view.active[0].label} from your shell profile first. Pick one here to override it.</p>
           )}
         </div>
 
@@ -104,7 +104,7 @@ function ActiveModel({ view, providers, found, discovering, onDiscover, onSaved 
         </div>
 
         <div className="grid grid-cols-1 gap-4 border-t border-line pt-5 sm:grid-cols-2">
-          <Field label={`Temperature: ${draft.temperature.toFixed(1)}`} hint="Lower is steadier. Claude and OpenAI's reasoning models ignore it.">
+          <Field label={`Temperature: ${draft.temperature.toFixed(1)}`} hint="Lower is steadier.">
             {(id) => <input id={id} type="range" min={0} max={1.5} step={0.1} value={draft.temperature}
                             onChange={(e) => set({ temperature: Number(e.target.value) })} className="w-full accent-[var(--accent)]" />}
           </Field>
@@ -194,19 +194,15 @@ export function ModelsPage() {
 
   return (
     <div className="w-full max-w-6xl space-y-8 px-4 py-6 sm:px-7">
-      <p className="max-w-2xl text-[14px] leading-relaxed text-fg-muted">
-        Connect any cloud or local model. The model only suggests what to do: Jarvis still checks every action
-        and asks before anything it can’t undo.
-      </p>
 
       <section>
-        <SectionTitle title="Active model" hint="Used for sentences Jarvis doesn't understand on its own, chat, research and video notes." />
+        <SectionTitle title="Active model" />
         <ActiveModel view={view} providers={view.providers} found={found} discovering={discovering}
                      onDiscover={discover} onSaved={setView} />
       </section>
 
       <section>
-        <SectionTitle title="Providers" hint="Keys are stored encrypted on this Mac and never shown again."
+        <SectionTitle title="Providers"
                       action={<Button variant="primary" onClick={() => setDialog({ open: true, editing: null })}><Plus className="h-3.5 w-3.5" />Add provider</Button>} />
         {problem && <div className="mb-3"><Notice tone="bad">{problem}</Notice></div>}
         {view.providers.length === 0 ? (

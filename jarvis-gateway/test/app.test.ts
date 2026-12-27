@@ -51,6 +51,11 @@ const deps: Deps = {
     if (url === "bad") throw new YoutubeError("unavailable");
     return { bytes: Buffer.from("m4a-bytes"), type: "audio/mp4", title: "Me at the zoo" };
   },
+  firstVideo: async (query) => {
+    if (query === "nothing") throw new YoutubeError("unavailable");
+    if (query === "broken") throw new Error("boom");
+    return { id: "jNQXAC9IVRw", title: `Me at the zoo (${query})` };
+  },
   history: new History(3),
   dataDir: "/tmp/jarvis-data",
   broadcast: (m) => events.push(m),
@@ -93,7 +98,7 @@ function call(path: string, init: { method?: string; body?: unknown; headers?: R
 }
 
 describe("core-only routes need the token", () => {
-  for (const path of ["/plan", "/research", "/summarise", "/youtube-audio", "/events"]) {
+  for (const path of ["/plan", "/research", "/summarise", "/youtube-audio", "/youtube-first", "/events"]) {
     it(path, async () => {
       assert.equal((await call(path, { body: {} })).status, 401);
       assert.equal((await call(path, { body: {}, headers: { "x-jarvis-token": "wrong" } })).status, 401);
@@ -118,6 +123,11 @@ describe("/plan", () => {
     const r = await call("/plan", { body: { text: "what have I got" }, headers: TOKEN });
     assert.deepEqual(await r.json(), { proposal: { tool: "fs.list_dir", extra: 1 } });
     assert.equal(asked[0], "PROMPT|what have I got");
+  });
+  it("puts what is happening on the Mac before the sentence", async () => {
+    replies = ['{"tool": "browser.next"}'];
+    await call("/plan", { body: { text: "next one", context: "A video is playing." }, headers: TOKEN });
+    assert.ok(asked.at(-1)?.endsWith("|Now: A video is playing.\nnext one"));
   });
   for (const [kind, status] of [["busy", 429], ["setup", 503], ["upstream", 502]] as const) {
     it(`maps ${kind} to ${status}`, async () => {
@@ -169,6 +179,31 @@ describe("/summarise and /youtube-audio", () => {
   it("413 too long, 502 unavailable", async () => {
     assert.equal((await call("/youtube-audio", { body: { url: "long" }, headers: TOKEN })).status, 413);
     assert.equal((await call("/youtube-audio", { body: { url: "bad" }, headers: TOKEN })).status, 502);
+  });
+});
+
+describe("/youtube-first", () => {
+  it("returns the first video for a trimmed query", async () => {
+    const r = await call("/youtube-first", { body: { query: "  me at the zoo " }, headers: TOKEN });
+    assert.equal(r.status, 200);
+    assert.deepEqual(await r.json(), { id: "jNQXAC9IVRw", title: "Me at the zoo (me at the zoo)" });
+  });
+  for (const query of ["", "   ", "x".repeat(201), 42, null, ["a"]]) {
+    it(`422 for ${JSON.stringify(query)?.slice(0, 20)}`, async () => {
+      const r = await call("/youtube-first", { body: { query }, headers: TOKEN });
+      assert.equal(r.status, 422);
+      assert.deepEqual(await r.json(), { error: "query" });
+    });
+  }
+  it("422 without a body", async () => {
+    assert.equal((await call("/youtube-first", { method: "POST", headers: TOKEN })).status, 422);
+  });
+  it("502 when the search fails", async () => {
+    for (const query of ["nothing", "broken"]) {
+      const r = await call("/youtube-first", { body: { query }, headers: TOKEN });
+      assert.equal(r.status, 502);
+      assert.deepEqual(await r.json(), { error: "youtube" });
+    }
   });
 });
 

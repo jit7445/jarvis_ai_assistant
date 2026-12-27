@@ -2,7 +2,7 @@ from datetime import date
 
 import pytest
 
-from jarvis import config, gateway_client, research
+from jarvis import gateway_client, research
 from jarvis.core import assistant
 from jarvis.core.intent import Intent
 from jarvis.core.router import route

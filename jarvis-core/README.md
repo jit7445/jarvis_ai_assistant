@@ -26,13 +26,36 @@ jarvis --offline     # never ask the language model, even when one is set up
 
 **Wake word.** Say "Jarvis", "hi Jarvis", "hello Jarvis" or "hey Jarvis", either alone (Jarvis answers "Yes?" and waits 6 s for the command) or followed by the command in one sentence. The microphone stays open while Jarvis runs: a loudness detector cuts speech into sentences, whisper transcribes each one locally, and anything not starting with the wake phrase is dropped without being shown, printed or saved. The name in the middle of a sentence ("I told Jarvis...") does not count. Jarvis stops listening while it talks, so it cannot wake itself.
 
-**Stopping by voice.** "Close Jarvis", "stop Jarvis", "quit Jarvis", "goodbye Jarvis" or "Jarvis, stop" makes Jarvis say goodbye and exit, like Ctrl+C. Overheard speech must include the name, and the whole sentence must be the request, so "stop the music" or "we should stop Jarvis from..." do nothing. After the wake word or with the hotkey, a bare "stop" or "close" is enough.
+**Conversations.** After "Jarvis" (or the dashboard's mic button), Jarvis keeps listening: after each reply it chimes and waits 8 seconds for the next command, with no wake word needed. "Stop", "stop Jarvis", "that's all", "never mind", "thank you" or "goodbye" ends the conversation with "Okay", and so do 8 seconds of quiet; Jarvis then waits for its name again. Music or noise heard instead of a command is skipped, not taken as the end. Opening YouTube, Spotify or Netflix ends the conversation, so a song's words are never taken as commands; say "Jarvis" to talk again, anywhere in a sentence, even over the music. While Jarvis waits for a command it turns the Mac's volume down to a quarter, and back afterwards.
+
+**Quitting by voice.** "Close Jarvis", "quit Jarvis", "exit Jarvis", "turn off Jarvis" or "Jarvis, shut down" makes Jarvis say goodbye and exit, like Ctrl+C. Overheard speech must include the name, and the whole sentence must be the request, so "stop the music" or "we should stop Jarvis from..." do nothing. In a conversation or with the hotkey, a bare "quit" or "close" is enough.
 
 Whisper stays loaded in a local `whisper-server` (127.0.0.1 only), so a command transcribes in about 0.2 s; replies start well under a second after you stop speaking. "Delete X" and "delete everything" move items to the Trash after a spoken yes.
 
 A compact HUD card appears at the bottom of the screen: a reactor of counter-rotating cyan rings whose glow follows your voice and whose colour shows the state, the transcript before anything runs, then the reply. The card stays on screen while Jarvis runs, resting on "Say Jarvis to talk" between commands; drag it anywhere, and its X button closes Jarvis like "close Jarvis" does. Chimes mark start, stop and errors. Overwrites ask for a spoken yes.
 
 The hotkey needs Accessibility permission for the app you launch Jarvis from (System Settings > Privacy & Security > Accessibility), and that app must be restarted after granting it. Pressing any other key while holding Option cancels the recording, so typing Option shortcuts never triggers Jarvis.
+
+## Videos, reels and scrolling
+
+"Play <song or video>" asks the gateway for the first YouTube result (with yt-dlp) and opens it, so it starts playing; without the gateway it opens the search results instead. "Open reels" or "open Instagram reels" and "show me YouTube shorts" open those feeds.
+
+While something plays, Jarvis keeps listening, without chimes and without turning the volume down, for 10 minutes after the last command: "next", "skip", "scroll", "previous", "go back", "pause", "play", "scroll up" and "scroll down" work without the name. Any other sentence needs "Jarvis", so the video's own words do nothing. "Stop" ends it. On reels, shorts and ordinary pages Jarvis moves the real mouse pointer the way a person does, so you can watch it: it glides into the browser window on a slightly curved path that speeds up and slows down, then scrolls with momentum, a flick that ramps up and eases off (a screen per reel, three quarters of a screen on a page). Pausing a reel is a click on it, held for a human moment. YouTube keeps its own keys: Shift+N for the next video, K to pause. Every gesture goes only to Chrome or Safari, checked before each step, and stops at once if another app comes to the front. Reading the address of the front tab needs macOS's permission for the terminal to control Chrome, asked once.
+
+## Live typing
+
+"Start typing", "type what I say" or "dictate" makes Jarvis type what you say into Chrome (or Safari) while you speak, correcting words as the recogniser revises them. "Stop typing", "stop dictation" or "stop Jarvis" ends it, and those words are never typed; so do 30 seconds of quiet. Typing goes only to Chrome or Safari, checked before every keystroke, so switching to another app stops the session instead of typing there.
+
+The engine is chosen on the dashboard's Voice page:
+
+| Engine | Where it runs | Notes |
+|---|---|---|
+| Whisper (default) | This Mac | The whisper.cpp server Jarvis already runs; words appear in bursts about every second |
+| Apple | This Mac | Apple's on-device recogniser, word by word. Build its helper once with `dictation-helper/build.sh`; macOS asks for Speech Recognition permission on first use, and again after each rebuild |
+| Gemini Live | Google's servers | Opt-in. Core streams the audio to the gateway, which sends it to Gemini Live with your Gemini key from the Models page. Audio leaves this Mac only while this engine is dictating |
+| A model | That provider's servers | The speech model chosen for commands, such as Groq's `whisper-large-v3-turbo`: like local whisper, the phrase so far is sent again about every second. If a request fails, local whisper hears that phrase |
+
+The Apple helper is installed to `~/Library/Application Support/Jarvis/bin/jarvis-dictate`, outside Desktop and Documents: it relaunches itself so macOS asks for speech permission in its own name rather than your terminal's, and a copy inside a protected folder would first need permission to read that folder.
 
 ## Speech output
 
@@ -55,7 +78,11 @@ cmake --build build -j 4 --config Release --target whisper-cli whisper-server
 sh ./models/download-ggml-model.sh base.en
 ```
 
-Static linking keeps the binary working if the folder moves. The first run takes about 14 s while Metal compiles its shaders; later runs take about 0.4 s for a 5 s clip.
+For better accuracy on names, also run `sh ./models/download-ggml-model.sh small.en`: Jarvis uses small.en whenever it is downloaded (about 0.9 s per command instead of 0.4 s), and `JARVIS_WHISPER_MODEL=base.en` switches back. Static linking keeps the binary working if the folder moves. The first run takes about 14 s while Metal compiles its shaders; later runs take about 0.4 s for a 5 s clip.
+
+### Choosing who hears commands
+
+The Voice page picks the engine that turns a command into text: whisper (the default) or Apple's on-device recogniser on this Mac, or a model from the Models page that takes audio, Gemini or an OpenAI-compatible speech endpoint such as OpenAI's `whisper-1` or Groq's free `whisper-large-v3`. Listening for "Jarvis" always stays on whisper, on this Mac: only a command, the words after the name or the answer in a conversation, goes to the chosen engine, as a WAV through the gateway, which holds the key. If the engine fails (offline, out of quota, no permission), whisper's own text is used, so commands keep working. Media controls ("next", "pause") always stay on whisper, for speed.
 
 ## Command router
 

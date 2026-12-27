@@ -14,7 +14,12 @@ A voice assistant for macOS on Apple Silicon. Say "Jarvis" (or hold the right Op
 | Research notes with sources (Wikipedia) | "Look up black holes and save me a note" |
 | Notes from videos | "Make notes from this video" (YouTube, QuickTime, or any app by listening to the Mac's sound), "make notes from the video called lecture 3", "Jarvis, stop notes" |
 | Coding with Claude Code in VS Code | "Open code mining project in VS Code", "explain this code", "tell Claude to add tests", "review the code", "accept the changes", "what did Claude say" |
-| Stop by voice | "Close Jarvis", "stop Jarvis" |
+| Browser | "Search lofi music on YouTube", "open Gmail", "type hello world", "press enter" |
+| Play and scroll | "Play Arijit Singh songs" plays the first YouTube video; "open reels"; then "next", "previous", "pause", "scroll down" without the name while it plays |
+| Choose who hears commands | Whisper or Apple on this Mac, or a Gemini or OpenAI-compatible model from the Models page (Voice page) |
+| Live typing | "Start typing": Jarvis types into Chrome as you speak until "stop typing"; pick Apple, Whisper or Gemini Live on the Voice page |
+| Keep talking | After "Jarvis", give more commands without the name; "stop" or "that's all" ends it |
+| Quit by voice | "Close Jarvis", "quit Jarvis" |
 
 A small card at the bottom of the screen shows what Jarvis heard and what it is doing. A browser dashboard at http://127.0.0.1:4300 shows the same live, and accepts typed commands.
 

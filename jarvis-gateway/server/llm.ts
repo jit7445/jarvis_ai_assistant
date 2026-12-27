@@ -46,11 +46,11 @@ export class Planner {
 
   constructor(private llm: LLM, private systemPrompt: () => Promise<string>, private now = Date.now) {}
 
-  async propose(text: string): Promise<unknown> {
+  async propose(text: string, context?: string): Promise<unknown> {
     if (this.now() - this.last > config.chatMemoryMs) this.turns = [];
-    const asked: Turn = { role: "user", text };
+    const asked: Turn = { role: "user", text: context ? `Now: ${context}\n${text}` : text };
     const raw = await this.llm.generate({
-      system: await this.systemPrompt(), turns: [...this.turns, asked], json: true, maxTokens: 300,
+      system: await this.systemPrompt(), turns: [...this.turns, asked], json: true, maxTokens: 500,
       timeoutMs: config.planTimeoutMs, temperature: 0.2,
     });
     const { value: proposal, text: answer } = parseJsonReply(raw);

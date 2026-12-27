@@ -8,9 +8,11 @@ import sounddevice as sd
 from jarvis import config
 
 BLOCK = config.SAMPLE_RATE // 10
-PRE_ROLL_BLOCKS = 3
+# Half a second kept from before the voice crossed the threshold, so a soft first word ("play")
+# is not clipped; 1.2 s of quiet ends an utterance, since people pause that long mid-sentence.
+PRE_ROLL_BLOCKS = 5
 START_BLOCKS = 2
-END_SILENCE_BLOCKS = 8
+END_SILENCE_BLOCKS = 12
 MIN_VOICED_BLOCKS = 4
 MAX_BLOCKS = 120
 CALIBRATION_BLOCKS = 10
@@ -46,6 +48,16 @@ class Segmenter:
         self._loud = 0
         self._quiet = 0
         self._active = False
+
+    @property
+    def active(self) -> bool:
+        return self._active
+
+    def current(self) -> np.ndarray | None:
+        """The utterance heard so far, while one is in progress."""
+        # The audio thread appends while this reads, so it works on a copy of the list.
+        blocks = list(self._speech)
+        return np.concatenate(blocks).ravel() if self._active and blocks else None
 
     @property
     def threshold(self) -> float:
@@ -104,6 +116,8 @@ class Listener:
         self._segmenter = Segmenter()
         self._enabled = threading.Event()
         self._stream: sd.InputStream | None = None
+        # While set, every block goes here instead of being cut into utterances (live typing).
+        self.tap: Callable[[np.ndarray], None] | None = None
 
     @property
     def enabled(self) -> bool:
@@ -120,12 +134,20 @@ class Listener:
         block = indata[:, 0].copy()
         if self._on_level:
             self._on_level(min(rms(block) / 3000.0, 1.0))
+        tap = self.tap
+        if tap is not None:
+            tap(block)
+            return
         if not self._enabled.is_set():
             self._segmenter.reset()
             return
         utterance = self._segmenter.feed(block)
         if utterance is not None:
             self._on_utterance(utterance)
+
+    def heard_so_far(self) -> np.ndarray | None:
+        """The utterance in progress, for live captions; None between utterances."""
+        return self._segmenter.current() if self._enabled.is_set() else None
 
     @property
     def running(self) -> bool:

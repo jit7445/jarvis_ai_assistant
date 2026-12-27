@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { useMemo, useState } from 'react';
-import { AppWindow, BookOpen, Check, Clapperboard, Code2, FolderOpen, MessageCircle, Search, Send, Users, X,
+import { AppWindow, Globe, BookOpen, Check, Clapperboard, Code2, FolderOpen, MessageCircle, Search, Send, Users, X,
          CalendarDays } from 'lucide-react';
 import { Badge, Button, Notice } from '../components/ui.tsx';
 import { type About, useAbout } from '../lib/about.ts';
@@ -15,6 +15,8 @@ const BUILT_IN: Built[] = [
     cannot: 'Works only inside the workspace folder. Deleting always asks first.' },
   { prefix: 'app', name: 'Apps', kind: 'This Mac', icon: AppWindow,
     cannot: 'Only apps on your allow list. Terminal and system tools are refused.' },
+  { prefix: 'browser', name: 'Chrome', kind: 'Websites, videos and reels, in your browser', icon: Globe,
+    cannot: 'Opens only listed sites. Plays only YouTube. Types and presses keys only in Chrome or Safari.' },
   { prefix: 'web', name: 'Web research', kind: 'Wikipedia, through the gateway', icon: BookOpen,
     cannot: 'Reads Wikipedia only. Does not sign in to sites or fill in forms.' },
   { prefix: 'video', name: 'Video notes', kind: 'Transcribed on this Mac', icon: Clapperboard,

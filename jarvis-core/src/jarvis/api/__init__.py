@@ -3,15 +3,14 @@ import hmac
 import io
 from collections.abc import Callable
 
-import numpy as np
 from fastapi import FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
-from scipy.io.wavfile import read
 
 from jarvis import config
+from jarvis.audio.wav import read
 from jarvis.core.proposal import to_intent
-from jarvis.planner.prompt import ABOUT, system_prompt
+from jarvis.planner.prompt import describe, system_prompt
 from jarvis.speech import stt
 from jarvis.tools.executor import execute
 from jarvis.tools.registry import TOOLS, InvalidIntent
@@ -46,7 +45,7 @@ def create_app(token: str, port: int, run_command: Callable[[str], str],
 
     @app.get("/tools")
     def tools():
-        return {"tools": {name: {"args": sorted(schema), "about": ABOUT.get(name, "")}
+        return {"tools": {name: {"args": sorted(schema), "about": describe(name)}
                           for name, schema in TOOLS.items()},
                 "apps": sorted(config.ALLOWED_APPS), "prompt": system_prompt()}
 
@@ -55,10 +54,9 @@ def create_app(token: str, port: int, run_command: Callable[[str], str],
         body = await request.body()
         try:
             rate, audio = read(io.BytesIO(body))
-        except (ValueError, EOFError):
+        except ValueError:
             return JSONResponse({"error": "not a WAV file"}, status_code=415)
-        audio = np.asarray(audio)
-        if rate != config.SAMPLE_RATE or audio.dtype != np.int16:
+        if rate != config.SAMPLE_RATE:
             return JSONResponse({"error": "expected 16 kHz 16-bit WAV"}, status_code=415)
         if audio.ndim > 1:
             audio = audio[:, 0]

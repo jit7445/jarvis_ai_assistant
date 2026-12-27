@@ -417,8 +417,8 @@ def test_live_phrases(spoken, tool):
 
 @pytest.mark.parametrize("spoken", ["Jarvis, stop notes", "stop taking notes", "finish the notes"])
 def test_stop_notes_never_quits_jarvis(spoken):
-    from jarvis.core.wake import is_stop
-    assert not is_stop(spoken) and not is_stop(spoken, addressed=True)
+    from jarvis.core.wake import ends_conversation, is_quit
+    assert not is_quit(spoken, addressed=True) and not ends_conversation(spoken, addressed=True)
 
 
 @pytest.mark.parametrize("heard, kept", [

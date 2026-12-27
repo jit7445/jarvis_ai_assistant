@@ -3,7 +3,7 @@ import io
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
-from scipy.io.wavfile import write
+import wave
 
 from jarvis import api, config
 from jarvis.speech import stt
@@ -27,9 +27,14 @@ def client():
     return c
 
 
-def wav(rate=16000, seconds=1.0, dtype=np.int16):
+def wav(rate=16000, seconds=1.0, width=2):
     buf = io.BytesIO()
-    write(buf, rate, (np.sin(np.linspace(0, 2000, int(rate * seconds))) * 8000).astype(dtype))
+    samples = (np.sin(np.linspace(0, 2000, int(rate * seconds))) * 8000).astype(f"<i{width}")
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(width)
+        w.setframerate(rate)
+        w.writeframes(samples.tobytes())
     return buf.getvalue()
 
 
@@ -66,7 +71,7 @@ def test_transcribe(client, monkeypatch):
     assert r.json() == {"text": "heard 16000 samples"}
 
 
-@pytest.mark.parametrize("body", [b"not audio", b"", wav(rate=44100), wav(dtype=np.float32)])
+@pytest.mark.parametrize("body", [b"not audio", b"", wav(rate=44100), wav(width=4)])
 def test_transcribe_refuses_other_audio(body, client, monkeypatch):
     monkeypatch.setattr(stt, "transcribe", lambda audio: pytest.fail("should not transcribe"))
     assert client.post("/transcribe", content=body, headers=AUTH).status_code == 415

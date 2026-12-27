@@ -12,6 +12,8 @@ export interface VoiceSetup {
   mute: boolean;
   voice: string;
   whisper: string;
+  /** Whether the Apple dictation helper binary is installed. */
+  appleDictation?: boolean;
 }
 
 /** GET /status from the gateway. */
