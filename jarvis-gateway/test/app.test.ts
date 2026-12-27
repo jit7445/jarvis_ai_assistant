@@ -5,7 +5,7 @@ import { after, before, beforeEach, describe, it } from "node:test";
 import { createApp, type Deps } from "../server/app.ts";
 import { config } from "../server/config.ts";
 import { CoreError } from "../server/core.ts";
-import { GeminiError, type LLM, Planner } from "../server/gemini.ts";
+import { LLMError, type LLM, Planner } from "../server/llm.ts";
 import { History } from "../server/history.ts";
 import { WikiError } from "../server/wiki.ts";
 import { YoutubeError } from "../server/youtube.ts";
@@ -16,9 +16,10 @@ const HOST = { host: `127.0.0.1:${PORT}` };
 const ORIGIN = { origin: `http://127.0.0.1:${PORT}` };
 
 let replies: string[] = [];
-let failWith: GeminiError | null = null;
+let failWith: LLMError | null = null;
 const asked: string[] = [];
 const llm: LLM = {
+  name: "Test model",
   async generate(o) {
     asked.push(o.system + "|" + o.turns.map((t) => t.text).join("|"));
     if (failWith) throw failWith;
@@ -27,12 +28,18 @@ const llm: LLM = {
 };
 
 const events: object[] = [];
+let coreBusy = false;
 const coreCalls: [string, unknown][] = [];
 const deps: Deps = {
   core: async (path, init) => {
     coreCalls.push([path, init?.body]);
     if (path === "/health") return { ok: true, whisper: "loaded" };
     if (path === "/command") return { reply: "Created the folder Research." };
+    if (path === "/tools") return { tools: { open_app: { args: ["app"], about: "Open an app" } }, apps: ["Notes"], prompt: "SECRET PROMPT" };
+    if (path === "/listen") {
+      if (coreBusy) throw new CoreError(409);
+      return { listening: true };
+    }
     throw new CoreError(404);
   },
   planner: new Planner(llm, async () => "PROMPT"),
@@ -45,6 +52,7 @@ const deps: Deps = {
     return { bytes: Buffer.from("m4a-bytes"), type: "audio/mp4", title: "Me at the zoo" };
   },
   history: new History(3),
+  dataDir: "/tmp/jarvis-data",
   broadcast: (m) => events.push(m),
 };
 
@@ -105,7 +113,7 @@ describe("host header", () => {
 });
 
 describe("/plan", () => {
-  it("returns Gemini's proposal raw, built on core's prompt", async () => {
+  it("returns the model's proposal raw, built on core's prompt", async () => {
     replies = ['{"tool": "fs.list_dir", "extra": 1}'];
     const r = await call("/plan", { body: { text: "what have I got" }, headers: TOKEN });
     assert.deepEqual(await r.json(), { proposal: { tool: "fs.list_dir", extra: 1 } });
@@ -113,11 +121,11 @@ describe("/plan", () => {
   });
   for (const [kind, status] of [["busy", 429], ["setup", 503], ["upstream", 502]] as const) {
     it(`maps ${kind} to ${status}`, async () => {
-      failWith = new GeminiError(kind);
+      failWith = new LLMError(kind);
       assert.equal((await call("/plan", { body: { text: "x" }, headers: TOKEN })).status, status);
     });
   }
-  it("non-JSON from Gemini is a 502", async () => {
+  it("non-JSON from the model is a 502", async () => {
     replies = ["not json"];
     assert.equal((await call("/plan", { body: { text: "x" }, headers: TOKEN })).status, 502);
   });
@@ -184,12 +192,41 @@ describe("/command from the browser", () => {
     const r = await call("/command", { body: { text: " create a folder called Research " }, headers: ORIGIN });
     assert.deepEqual(await r.json(), { reply: "Created the folder Research." });
     assert.deepEqual(coreCalls.at(-1), ["/command", { text: "create a folder called Research" }]);
+    assert.deepEqual((events.at(-1) as any)?.state, "typed");
   });
-  it("status reports core and Gemini", async () => {
-    assert.deepEqual(await (await call("/status")).json(), { core: { ok: true, whisper: "loaded" }, gemini: true });
+  it("status reports core and the model", async () => {
+    assert.deepEqual(await (await call("/status")).json(), { core: { ok: true, whisper: "loaded" }, llm: "Test model" });
+  });
+});
+
+it("an unknown API address is a JSON 404, not the page", async () => {
+  const r = await call("/api/nothing-here");
+  assert.equal(r.status, 404);
+  assert.deepEqual(await r.json(), { error: "not found" });
+});
+
+describe("/listen", () => {
+  it("only this page may make core listen", async () => {
+    assert.equal((await call("/listen", { body: {} })).status, 403);
+    assert.equal((await call("/listen", { body: {}, headers: { origin: "https://evil.example.com" } })).status, 403);
+  });
+  it("asks core to listen, and says when it is busy", async () => {
+    assert.deepEqual(await (await call("/listen", { body: {}, headers: ORIGIN })).json(), { listening: true });
+    coreBusy = true;
+    assert.equal((await call("/listen", { body: {}, headers: ORIGIN })).status, 409);
+    coreBusy = false;
   });
 });
 
 it("gateway listens on 127.0.0.1 by configuration", () => {
   assert.equal(config.host, "127.0.0.1");
+});
+
+describe("/api/about", () => {
+  it("reports the data folder and core's abilities without its prompt", async () => {
+    const body = await (await call("/api/about")).json();
+    assert.equal(body.dataDir, "/tmp/jarvis-data");
+    assert.deepEqual(body.abilities, { tools: { open_app: { args: ["app"], about: "Open an app" } }, apps: ["Notes"] });
+    assert.ok(!JSON.stringify(body).includes("SECRET PROMPT"));
+  });
 });

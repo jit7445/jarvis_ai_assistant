@@ -37,7 +37,7 @@ BANNED_APPS = {"terminal", "iterm", "iterm2", "script editor", "keychain access"
                "system preferences", "automator", "shortcuts", "console", "activity monitor"}
 
 # Two local services (Phase 10). Core owns the Mac and makes no internet request; the gateway
-# owns the network (Gemini, Wikipedia, YouTube) and the browser UI. Both bind to 127.0.0.1 and
+# owns the network (the language model, Wikipedia, YouTube) and the browser UI. Both bind to 127.0.0.1 and
 # share a secret from the environment, created fresh by scripts/dev.sh.
 LOCALHOST = "127.0.0.1"
 CORE_PORT = int(os.environ.get("JARVIS_CORE_PORT", "8765"))
@@ -45,9 +45,20 @@ GATEWAY_PORT = int(os.environ.get("JARVIS_GATEWAY_PORT", "4300"))
 TOKEN_ENV = "JARVIS_CORE_TOKEN"
 TOKEN_HEADER = "X-Jarvis-Token"
 MAX_UPLOAD_BYTES = 400 * 1024 * 1024
-# Waits for the gateway's answers. Gemini itself rejects deadlines under 10 s.
-PLANNER_TIMEOUT_SECONDS = 20.0
-SUMMARY_TIMEOUT_SECONDS = 120.0
+
+
+def _seconds(name: str, default: float) -> float:
+    try:
+        value = float(os.environ.get(name, default))
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
+# Waits for the gateway's answers. The gateway enforces the real deadline per model (longer for one
+# on this Mac, which may have to load first), so these only need to outlast the longest of them.
+PLANNER_TIMEOUT_SECONDS = max(_seconds("JARVIS_PLAN_TIMEOUT_SECONDS", 15.0), 60.0) + 5
+SUMMARY_TIMEOUT_SECONDS = max(_seconds("JARVIS_SUMMARY_TIMEOUT_SECONDS", 90.0), 600.0) + 30
 DOWNLOAD_TIMEOUT_SECONDS = 600.0
 
 # Research notes are written here; the sources must be Wikipedia pages.

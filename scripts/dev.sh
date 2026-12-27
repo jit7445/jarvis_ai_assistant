@@ -18,12 +18,18 @@ if [ -z "${YT_DLP:-}" ]; then
 fi
 export YT_DLP
 
+# A local model can take most of a minute to load and far longer to read a video transcript.
+if [ "$(printf %s "${JARVIS_LLM_PROVIDER:-}" | tr '[:upper:]' '[:lower:]')" = ollama ]; then
+  export JARVIS_PLAN_TIMEOUT_SECONDS="${JARVIS_PLAN_TIMEOUT_SECONDS:-60}"
+  export JARVIS_SUMMARY_TIMEOUT_SECONDS="${JARVIS_SUMMARY_TIMEOUT_SECONDS:-600}"
+fi
+
 (cd "$ROOT/jarvis-gateway" && exec npm run --silent dev) &
 GATEWAY=$!
 trap 'kill "$GATEWAY" 2>/dev/null || true' EXIT INT TERM
 
-# Core never sees the Gemini key: only the gateway talks to the internet.
+# Core never sees a model key: only the gateway talks to the internet or a model.
 cd "$ROOT/jarvis-core"
 # shellcheck disable=SC1091
 source .venv/bin/activate
-env -u GEMINI_API_KEY jarvis "$@"
+env -u GEMINI_API_KEY -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u JARVIS_LLM_API_KEY jarvis "$@"

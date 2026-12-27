@@ -127,15 +127,15 @@ def test_without_key_the_transcript_is_still_saved(wired, workspace, monkeypatch
     monkeypatch.setattr(video, "summary_of", FakeWriter(error=GatewayError("setup")))
     result = execute(Intent("video.notes_current", {}))
     assert result.message == ("Saved the transcript of Photosynthesis 1 full. Start the gateway with "
-                              "a Gemini key for a summary.")
+                              "a language model for a summary.")
     text = (workspace / notes(workspace)[0]).read_text()
-    assert "No summary: the gateway or its Gemini key is not set up." in text and TRANSCRIPT in text
+    assert "No summary: the gateway or its language model is not set up." in text and TRANSCRIPT in text
 
 
 def test_gemini_failure_still_saves_transcript(wired, workspace, monkeypatch):
     monkeypatch.setattr(video, "summary_of", FakeWriter(error=GatewayError("busy")))
     result = execute(Intent("video.notes_current", {}))
-    assert "couldn't reach Gemini" in result.message
+    assert "couldn't reach the language model" in result.message
     assert TRANSCRIPT in (workspace / notes(workspace)[0]).read_text()
 
 

@@ -106,10 +106,10 @@ def test_untrusted_sources_mean_no_note(monkeypatch, workspace):
 
 
 @pytest.mark.parametrize("kind, spoken", [
-    ("setup", "Research needs the gateway with a Gemini key, so I did nothing."),
+    ("setup", "Research needs the gateway with a language model, so I did nothing."),
     ("offline", "I couldn't reach the gateway, so I did nothing."),
-    ("busy", "Gemini is busy right now, so I did nothing."),
-    ("upstream", "I couldn't reach Wikipedia or Gemini, so I did nothing."),
+    ("busy", "The language model is busy right now, so I did nothing."),
+    ("upstream", "I couldn't reach Wikipedia or the language model, so I did nothing."),
     ("notfound", "I couldn't find anything about black holes."),
 ])
 def test_failures(kind, spoken, monkeypatch, workspace):

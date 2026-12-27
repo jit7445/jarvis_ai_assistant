@@ -1,5 +1,5 @@
 import { config } from "./config.ts";
-import type { Page } from "./gemini.ts";
+import type { Page } from "./llm.ts";
 
 export class WikiError extends Error {}
 

@@ -88,13 +88,13 @@ def _ask_planner(text: str, hooks: Hooks) -> Intent | None:
     try:
         proposal = hooks.planner.propose(text)
     except PlannerBusy:
-        _reply(hooks, State.FAILED, "Gemini is busy right now, so I did nothing.")
+        _reply(hooks, State.FAILED, "The language model is busy right now, so I did nothing.")
         return None
     except PlannerSetup:
-        _reply(hooks, State.FAILED, "Gemini refused my request. Check the API key.")
+        _reply(hooks, State.FAILED, "The language model refused my request. Check its key and model name.")
         return None
     except PlannerError:
-        _reply(hooks, State.FAILED, "I couldn't reach Gemini, so I did nothing.")
+        _reply(hooks, State.FAILED, "I couldn't reach the language model, so I did nothing.")
         return None
     try:
         intent = to_intent(proposal)
@@ -103,7 +103,7 @@ def _ask_planner(text: str, hooks: Hooks) -> Intent | None:
         tool = proposal.get("tool") if isinstance(proposal, dict) else None
         hooks.log("refused", f"{tool if isinstance(tool, str) else type(proposal).__name__}: "
                              f"{type(error).__name__}, {_reason(proposal)}")
-        _reply(hooks, State.FAILED, "Gemini suggested something I can't do, so I did nothing.")
+        _reply(hooks, State.FAILED, "The language model suggested something I can't do, so I did nothing.")
         return None
     if intent is None:
         reply = chat_reply(proposal)

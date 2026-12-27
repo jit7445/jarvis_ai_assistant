@@ -5,7 +5,11 @@ import { WebSocketServer } from "ws";
 import { createApp } from "./server/app.ts";
 import { config, ROOT } from "./server/config.ts";
 import { core } from "./server/core.ts";
-import { GeminiLLM, Planner } from "./server/gemini.ts";
+import { Planner } from "./server/llm.ts";
+import { ModelRouter, ModelService } from "./server/models.ts";
+import { environmentConnection, ProviderSetupError } from "./server/providers/index.ts";
+import { dataDir } from "./server/store/files.ts";
+import { SecretStore, SecretStoreError } from "./server/store/secrets.ts";
 import { History } from "./server/history.ts";
 import { allowedHosts, sameOrigin } from "./server/security.ts";
 import { search } from "./server/wiki.ts";
@@ -16,7 +20,23 @@ if (!config.token) {
   process.exit(1);
 }
 
-const llm = config.geminiKey ? new GeminiLLM(config.geminiKey) : null;
+let envModel: ReturnType<typeof environmentConnection>;
+try {
+  envModel = environmentConnection();
+} catch (error) {
+  if (!(error instanceof ProviderSetupError)) throw error;
+  console.error(`Language model not set up: ${error.message}`);
+  process.exit(1);
+}
+const dir = dataDir();
+const models = new ModelService(dir, new SecretStore(dir), envModel);
+try {
+  await models.load();
+} catch (error) {
+  // Start anyway, so the Models page can be used to put things right.
+  console.error(`Saved model settings could not be read: ${error instanceof SecretStoreError ? error.message : "unknown error"}`);
+}
+const llm = new ModelRouter(models);
 let prompt: string | null = null;
 // The tool list and its prompt come from core, the single source of truth for what exists.
 const systemPrompt = async () => (prompt ??= (await core("/tools")).prompt as string);
@@ -24,8 +44,8 @@ const sockets = new Set<import("ws").WebSocket>();
 const history = new History();
 
 const app = createApp({
-  core, history, search, download, llm,
-  planner: llm ? new Planner(llm, systemPrompt) : null,
+  core, history, search, download, llm, models, dataDir: dir,
+  planner: new Planner(llm, systemPrompt),
   broadcast: (message) => {
     const data = JSON.stringify(message);
     for (const socket of sockets) socket.send(data);
@@ -57,5 +77,5 @@ if (process.env.NODE_ENV === "production") {
 }
 
 server.listen(config.port, config.host, () => {
-  console.log(`Gateway on http://${config.host}:${config.port} (Gemini ${llm ? "on" : "off: GEMINI_API_KEY not set"})`);
+  console.log(`Gateway on http://${config.host}:${config.port} (language model: ${llm.name || "none yet, add one on the Models page"})`);
 });

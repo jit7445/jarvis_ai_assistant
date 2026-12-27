@@ -3,10 +3,10 @@ from jarvis.planner import PlannerBadReply, PlannerBusy, PlannerSetup, PlannerUn
 
 
 class GatewayPlanner:
-    """Gemini, reached through the gateway. The reply comes back raw and is checked here, in
+    """The language model, reached through the gateway. The reply comes back raw and is checked here, in
     core, exactly as before: the gate never moves."""
 
-    model = "Gemini via the gateway"
+    model = "the language model via the gateway"
 
     def propose(self, transcript: str):
         try:

@@ -22,7 +22,7 @@ transcribe = stt.transcribe_file
 
 
 def _summarise(title: str, transcript: str) -> str:
-    """Gemini, through the gateway, which fences the transcript as untrusted text."""
+    """The language model, through the gateway, which fences the transcript as untrusted text."""
     data = gateway_client.post("/summarise", config.SUMMARY_TIMEOUT_SECONDS,
                                json={"kind": "video", "title": title, "transcript": transcript}).json()
     summary = data.get("summary") if isinstance(data, dict) else None
@@ -113,11 +113,11 @@ def notes_from_wav(video: source.Video, title: str, wav: Path, seconds: float) -
         summary = summarise.clean(summary_of(title, transcript), MAX_SUMMARY_CHARS)
     except (gateway_client.GatewayError, ValueError) as error:
         if getattr(error, "kind", "") == "setup":
-            fallback = "No summary: the gateway or its Gemini key is not set up. The transcript is below."
-            spoken = f"Saved the transcript of {title}. Start the gateway with a Gemini key for a summary."
+            fallback = "No summary: the gateway or its language model is not set up. The transcript is below."
+            spoken = f"Saved the transcript of {title}. Start the gateway with a language model for a summary."
         else:
-            fallback = "No summary: Gemini could not be reached. The transcript is below."
-            spoken = f"Saved the transcript of {title}, but I couldn't reach Gemini for a summary."
+            fallback = "No summary: the language model could not be reached. The transcript is below."
+            spoken = f"Saved the transcript of {title}, but I couldn't reach the language model for a summary."
     made = today()
     note.save(config.VIDEO_DIR, f"{made.isoformat()}-{note.slug(title)}",
               render(video, title, seconds, summary, transcript, made, fallback))

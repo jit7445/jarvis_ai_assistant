@@ -1,9 +1,11 @@
 import express, { type Response } from "express";
 import { config } from "./config.ts";
 import { CoreError } from "./core.ts";
-import { GeminiError, type LLM, type Page, type Planner, RESEARCH_PROMPT, VIDEO_PROMPT,
-         researchRequest, summarise, videoRequest } from "./gemini.ts";
+import { LLMError, type LLM, type Page, type Planner, RESEARCH_PROMPT, VIDEO_PROMPT,
+         researchRequest, summarise, videoRequest } from "./llm.ts";
 import type { History } from "./history.ts";
+import type { ModelService } from "./models.ts";
+import { modelRoutes } from "./routes/models.ts";
 import { hostGuard, requireOrigin, requireToken } from "./security.ts";
 import { WikiError } from "./wiki.ts";
 import { YoutubeError, type Audio } from "./youtube.ts";
@@ -15,14 +17,18 @@ export interface Deps {
   search: (topic: string) => Promise<Page[]>;
   download: (url: string) => Promise<Audio>;
   history: History;
+  /** The Models page; absent in tests that do not need it. */
+  models?: ModelService;
+  /** Shown on the Settings page. */
+  dataDir?: string;
   broadcast: (message: object) => void;
 }
 
 const MAX_TEXT = 2000;
 const MAX_TRANSCRIPT = 200_000;
 
-function geminiFailed(res: Response, error: unknown) {
-  const kind = error instanceof GeminiError ? error.kind : "upstream";
+function llmFailed(res: Response, error: unknown) {
+  const kind = error instanceof LLMError ? error.kind : "upstream";
   const status = { busy: 429, setup: 503, upstream: 502, bad: 502 }[kind];
   return res.status(status).json({ error: kind });
 }
@@ -36,23 +42,37 @@ export function createApp(deps: Deps) {
   app.disable("x-powered-by");
   app.use(hostGuard);
   app.use(express.json({ limit: "2mb" }));
+  // A router with nothing chosen has no name: no model is set up yet.
+  const ready = () => Boolean(deps.llm?.name);
+  if (deps.models) app.use("/api/models", modelRoutes(deps.models));
+  // What this Mac can do, for the Integrations and Settings pages. Core's planner prompt stays out.
+  app.get("/api/about", async (_req, res) => {
+    let abilities: unknown = null;
+    try {
+      const { tools, apps } = await deps.core("/tools", { timeoutMs: 2000 });
+      abilities = { tools, apps };
+    } catch { abilities = null; }
+    res.json({ dataDir: deps.dataDir ?? null, port: config.port, abilities });
+  });
+  // Never let an unknown API address fall through to the page's HTML in development.
+  app.use("/api", (_req, res) => res.status(404).json({ error: "not found" }));
 
-  // Called by jarvis-core only: everything that needs the internet.
+  // Called by jarvis-core only: everything that needs the internet or a language model.
   app.post("/plan", requireToken, async (req, res) => {
     const sentence = text(req.body?.text, MAX_TEXT);
     if (!sentence) return res.status(422).json({ error: "text" });
-    if (!deps.planner) return res.status(503).json({ error: "no gemini key" });
+    if (!deps.planner || !ready()) return res.status(503).json({ error: "no language model" });
     try {
       res.json({ proposal: await deps.planner.propose(sentence) });
     } catch (error) {
-      geminiFailed(res, error);
+      llmFailed(res, error);
     }
   });
 
   app.post("/research", requireToken, async (req, res) => {
     const topic = text(req.body?.topic, 200);
     if (!topic) return res.status(422).json({ error: "topic" });
-    if (!deps.llm) return res.status(503).json({ error: "no gemini key" });
+    if (!deps.llm || !ready()) return res.status(503).json({ error: "no language model" });
     let pages: Page[];
     try {
       pages = await deps.search(topic);
@@ -64,18 +84,18 @@ export function createApp(deps: Deps) {
       const summary = await summarise(deps.llm, RESEARCH_PROMPT, researchRequest(topic, pages), 800);
       res.json({ summary, sources: pages.map(({ title, url }) => ({ title, url })) });
     } catch (error) {
-      geminiFailed(res, error);
+      llmFailed(res, error);
     }
   });
 
   app.post("/summarise", requireToken, async (req, res) => {
     const title = text(req.body?.title, 300), transcript = text(req.body?.transcript, MAX_TRANSCRIPT);
     if (req.body?.kind !== "video" || !title || !transcript) return res.status(422).json({ error: "input" });
-    if (!deps.llm) return res.status(503).json({ error: "no gemini key" });
+    if (!deps.llm || !ready()) return res.status(503).json({ error: "no language model" });
     try {
       res.json({ summary: await summarise(deps.llm, VIDEO_PROMPT, videoRequest(title, transcript), 1500) });
     } catch (error) {
-      geminiFailed(res, error);
+      llmFailed(res, error);
     }
   });
 
@@ -99,7 +119,7 @@ export function createApp(deps: Deps) {
   app.get("/status", async (_req, res) => {
     let core: unknown = null;
     try { core = await deps.core("/health", { timeoutMs: 2000 }); } catch { core = null; }
-    res.json({ core, gemini: Boolean(deps.llm) });
+    res.json({ core, llm: deps.llm?.name || null });
   });
 
   app.get("/history", (_req, res) => res.json(deps.history.list()));
@@ -107,13 +127,22 @@ export function createApp(deps: Deps) {
   app.post("/command", requireOrigin, async (req, res) => {
     const sentence = text(req.body?.text, MAX_TEXT);
     if (!sentence) return res.status(422).json({ error: "text" });
-    deps.history.add("typed", sentence);
+    deps.broadcast({ type: "state", ...deps.history.add("typed", sentence) });
     try {
       const { reply } = await deps.core("/command", { body: { text: sentence }, timeoutMs: 600_000 });
       res.json({ reply });
     } catch (error) {
       const down = error instanceof CoreError && error.status === 503;
       res.status(502).json({ reply: down ? "Jarvis core isn't running." : "Jarvis core refused that." });
+    }
+  });
+
+  app.post("/listen", requireOrigin, async (_req, res) => {
+    try {
+      res.json(await deps.core("/listen", { body: {}, timeoutMs: 3000 }));
+    } catch (error) {
+      const status = error instanceof CoreError ? error.status : 503;
+      res.status(status === 409 ? 409 : 502).json({ error: status === 409 ? "busy" : "core" });
     }
   });
 

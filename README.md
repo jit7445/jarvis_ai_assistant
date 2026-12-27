@@ -1,6 +1,6 @@
 # Jarvis
 
-A voice assistant for macOS on Apple Silicon. Say "Jarvis" (or hold the right Option key), speak, and Jarvis acts on your Mac and answers out loud. Speech is transcribed on your Mac; only sentences Jarvis does not understand on its own go to Gemini.
+A voice assistant for macOS on Apple Silicon. Say "Jarvis" (or hold the right Option key), speak, and Jarvis acts on your Mac and answers out loud. Speech is transcribed on your Mac; only sentences Jarvis does not understand on its own go to a language model of your choice: Gemini, Claude, OpenAI or any OpenAI-compatible API, or a local model in Ollama that never leaves the Mac.
 
 ## Features
 
@@ -18,21 +18,12 @@ A voice assistant for macOS on Apple Silicon. Say "Jarvis" (or hold the right Op
 
 A small card at the bottom of the screen shows what Jarvis heard and what it is doing. A browser dashboard at http://127.0.0.1:4300 shows the same live, and accepts typed commands.
 
-## How it is built
-
-| Folder | Runtime | Owns |
-| --- | --- | --- |
-| [jarvis-core](jarvis-core/) | Python | The Mac: microphone, wake word, whisper.cpp, speech output, workspace and app tools, VS Code, and the policy gate that checks every action |
-| [jarvis-gateway](jarvis-gateway/) | Node.js | The network: Gemini, Wikipedia, YouTube downloads, and the dashboard |
-
-Core makes no internet requests and never sees the Gemini key. Both services listen on `127.0.0.1` only, and every request to core carries a secret created fresh each time you start them.
-
 ## Requirements
 
 - A Mac with Apple Silicon (M1 or later)
 - Python 3.11
 - Node.js 22
-- Optional: a Gemini API key from https://aistudio.google.com/apikey (for chat, unknown sentences, research and video summaries)
+- Optional: a language model for chat, unknown sentences, research and video summaries (see step 4)
 - Optional: `ffmpeg` and `yt-dlp` (`brew install ffmpeg yt-dlp`) for video notes
 
 ## Set up
@@ -66,15 +57,30 @@ cd jarvis-gateway
 npm ci --ignore-scripts
 ```
 
-**4. Gemini key (optional)**
+**4. Language model (optional)**
 
-Add it to your shell profile, never to the repository:
+Set it up in the dashboard after the first start: open http://127.0.0.1:4300/#/models (the Models page).
 
-```bash
-echo 'export GEMINI_API_KEY="your-key"' >> ~/.zshrc
-```
+1. **Add a provider.** Pick one from the list. Cloud: Anthropic Claude, OpenAI, Google Gemini, Groq, OpenRouter, Together AI, Mistral, DeepSeek, or any other OpenAI-compatible server. On this Mac: Ollama, LM Studio or a llama.cpp server.
+2. **Paste its API key**, if it needs one. The key is encrypted (AES-256-GCM) in `~/Library/Application Support/Jarvis/secrets.enc`, and the encryption key lives in your login Keychain. The page never shows a saved key again, only its last four characters.
+3. **Find models** lists what the provider offers you. **Test** sends one short request and shows how long the answer took.
+4. **Choose a primary model** and up to 4 fallbacks. Jarvis tries them in order when one is down, busy or refuses the key. Temperature and the Ollama context size are set here too.
 
-Then open a new terminal.
+Changes apply to the next request. There is nothing to restart.
+
+You can also set a model in your shell profile (`~/.zshrc`), never in the repository, then open a new terminal. It appears on the Models page as a read-only "(shell profile)" provider, and Jarvis uses it until you choose a primary model on the page. Only the gateway reads these variables; `scripts/dev.sh` removes the keys from core's environment.
+
+| Provider | Settings |
+| --- | --- |
+| Gemini | `export GEMINI_API_KEY="..."` (key from aistudio.google.com/apikey) |
+| Claude | `export ANTHROPIC_API_KEY="..."` (model defaults to `claude-opus-5-5`) |
+| OpenAI | `export OPENAI_API_KEY="..."` and `export JARVIS_LLM_MODEL="gpt-5-mini"` |
+| Ollama (local) | `export JARVIS_LLM_PROVIDER=ollama` and `export JARVIS_LLM_MODEL="llama3.2"` |
+| Any OpenAI-compatible API (Groq, OpenRouter, Together, Mistral, DeepSeek, LM Studio, vLLM, llama.cpp) | `export JARVIS_LLM_PROVIDER=openai`, `JARVIS_LLM_BASE_URL="https://api.groq.com/openai/v1"`, `JARVIS_LLM_MODEL="..."`, `JARVIS_LLM_API_KEY="..."` |
+
+With only a key set, the provider follows from it (Gemini first, then Claude, then OpenAI). `JARVIS_LLM_PROVIDER` (`gemini`, `anthropic`, `openai`, `ollama` or `none`) picks one explicitly, and `JARVIS_LLM_MODEL` overrides any default. A base URL must be `https` unless it is on this Mac (`localhost` or `127.0.0.1`), both here and on the Models page; a local server needs no key. If a setting is missing, the gateway says which and stops.
+
+For Ollama: `brew install ollama`, then `ollama serve` (or the Ollama app) and `ollama pull llama3.2`. A model of 7B or more follows the tool list more reliably. Jarvis asks Ollama for a 16k-token context (change it on the Models page) and keeps the model loaded for 30 minutes. A model on this Mac (Ollama, or LM Studio and other servers at a local address) gets 60 s per command and 10 minutes per summary, because it may have to load first; cloud models get 15 s and 90 s. `JARVIS_PLAN_TIMEOUT_SECONDS` and `JARVIS_SUMMARY_TIMEOUT_SECONDS` raise those limits.
 
 ## Run
 
@@ -86,13 +92,13 @@ scripts/dev.sh --verbose
 
 This starts the gateway, then Jarvis. Say "Jarvis" and a command. Ctrl+C, "close Jarvis" or the card's X button stops both. Open http://127.0.0.1:4300 for the dashboard.
 
-To start Jarvis core on its own (no gateway, so no Gemini, research or YouTube):
+To start Jarvis core on its own (no gateway, so no language model, research or YouTube):
 
 ```bash
 cd jarvis-core && source .venv/bin/activate
 jarvis                 # wake word and right Option key
 jarvis --no-wake       # right Option key only
-jarvis --offline       # never use Gemini
+jarvis --offline       # never use the language model
 ```
 
 ## macOS permissions
@@ -124,6 +130,7 @@ cd jarvis-core && python scripts/e2e_test.py      # spoken commands through the 
 
 - Your voice is transcribed on your Mac by whisper.cpp.
 - Sentences Jarvis understands by itself never leave your Mac.
-- Other sentences, the last few exchanges, research topics and video transcripts go to Gemini through the gateway. On the free tier Google may use them to improve its products. `jarvis --offline` turns this off.
-- Video audio is transcribed locally; only the text is summarised by Gemini.
+- Other sentences, the last few exchanges, research topics and video transcripts go to the language model through the gateway. With a hosted provider they leave the Mac, under that provider's terms (on Gemini's free tier Google may use them to improve its products); with Ollama they stay on it. `jarvis --offline` turns this off.
+- Video audio is transcribed locally; only the text is summarised by the language model.
 - Nothing you say is written to disk except the notes you ask for.
+- API keys entered on the Models page are stored encrypted on this Mac and are never sent to the browser.

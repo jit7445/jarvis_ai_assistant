@@ -34,10 +34,10 @@ fetch = _ask_gateway
 today = date.today
 
 _FAILED = {
-    "setup": "Research needs the gateway with a Gemini key, so I did nothing.",
+    "setup": "Research needs the gateway with a language model, so I did nothing.",
     "offline": "I couldn't reach the gateway, so I did nothing.",
-    "busy": "Gemini is busy right now, so I did nothing.",
-    "upstream": "I couldn't reach Wikipedia or Gemini, so I did nothing.",
+    "busy": "The language model is busy right now, so I did nothing.",
+    "upstream": "I couldn't reach Wikipedia or the language model, so I did nothing.",
 }
 
 

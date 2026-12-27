@@ -136,7 +136,7 @@ def test_unrecognised_sentence_runs_the_proposal(workspace):
 ])
 def test_bad_proposals_are_refused_aloud(reply, workspace):
     fake = ask("do the thing", FakePlanner(reply))
-    assert fake.spoken == ["Gemini suggested something I can't do, so I did nothing."]
+    assert fake.spoken == ["The language model suggested something I can't do, so I did nothing."]
     assert list(workspace.iterdir()) == []
     assert not (workspace.parent / "outside.md").exists()
 
@@ -159,10 +159,10 @@ def test_proposed_overwrite_still_asks(workspace):
 
 
 @pytest.mark.parametrize("error, spoken", [
-    (PlannerBusy(), "Gemini is busy right now, so I did nothing."),
-    (PlannerSetup(), "Gemini refused my request. Check the API key."),
-    (PlannerUnavailable(), "I couldn't reach Gemini, so I did nothing."),
-    (PlannerBadReply(), "I couldn't reach Gemini, so I did nothing."),
+    (PlannerBusy(), "The language model is busy right now, so I did nothing."),
+    (PlannerSetup(), "The language model refused my request. Check its key and model name."),
+    (PlannerUnavailable(), "I couldn't reach the language model, so I did nothing."),
+    (PlannerBadReply(), "I couldn't reach the language model, so I did nothing."),
 ])
 def test_planner_failures_are_spoken(error, spoken, workspace):
     fake = ask("something unusual", FakePlanner(error=error))
@@ -190,7 +190,7 @@ def test_known_commands_work_offline_and_never_ask_gemini(heard, spoken, workspa
     planner = FakePlanner(error=PlannerUnavailable())
     fake = ask(heard, planner)
     assert planner.seen == []
-    assert "Gemini" not in fake.spoken[-1] and "Sorry" not in fake.spoken[-1]
+    assert "language model" not in fake.spoken[-1] and "Sorry" not in fake.spoken[-1]
     if spoken:
         assert fake.spoken[-1] == spoken
 
@@ -212,7 +212,7 @@ def test_tool_wins_over_a_reply(workspace):
 
 def test_reply_cannot_smuggle_an_unknown_tool(workspace):
     fake = ask("hi", FakePlanner({"tool": "shell.run", "args": {"cmd": "ls"}, "reply": "Sure!"}))
-    assert fake.spoken == ["Gemini suggested something I can't do, so I did nothing."]
+    assert fake.spoken == ["The language model suggested something I can't do, so I did nothing."]
 
 
 @pytest.mark.parametrize("reply, spoken", [

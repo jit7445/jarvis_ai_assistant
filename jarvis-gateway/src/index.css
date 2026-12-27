@@ -1,82 +1,109 @@
 @import "tailwindcss";
 
+/* Every colour the components use comes from these variables, so the two themes stay in step. */
+:root {
+  color-scheme: light;
+  --canvas: #f6f6f3;
+  --surface: #ffffff;
+  --surface-2: #efefeb;
+  --line: rgb(20 20 18 / 0.08);
+  --line-strong: rgb(20 20 18 / 0.15);
+  --fg: #19191b;
+  --fg-muted: #626267;
+  --fg-subtle: #97979c;
+  --accent: #0b7f8a;
+  --accent-fg: #ffffff;
+  --accent-soft: rgb(11 127 138 / 0.1);
+  --ok: #138a5b;
+  --warn: #a8660a;
+  --bad: #c2373f;
+  --shadow: 0 1px 2px rgb(20 20 18 / 0.04), 0 8px 24px -12px rgb(20 20 18 / 0.12);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #060a13;
+  --surface: #0c1322;
+  --surface-2: #131c2e;
+  --line: rgb(140 170 230 / 0.09);
+  --line-strong: rgb(140 170 230 / 0.17);
+  --fg: #e6edf7;
+  --fg-muted: #a3b0c6;
+  --fg-subtle: #6b7891;
+  --accent: #5ad8e6;
+  --accent-fg: #04161a;
+  --accent-soft: rgb(90 216 230 / 0.13);
+  --ok: #4fd6a4;
+  --warn: #f2b54a;
+  --bad: #ff6b73;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.35), 0 16px 40px -20px rgb(0 0 0 / 0.75);
+}
+
+/* Dark only: a faint cyan glow from the top, the same light the on-screen card gives off. */
+:root[data-theme="dark"] body {
+  background:
+    radial-gradient(ellipse 70% 45% at 55% -8%, rgb(64 170 220 / 0.13), transparent 70%),
+    radial-gradient(ellipse 40% 30% at 100% 100%, rgb(90 120 255 / 0.05), transparent 70%),
+    var(--canvas);
+  background-attachment: fixed;
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-fg-subtle: var(--fg-subtle);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-soft: var(--accent-soft);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-bad: var(--bad);
+  --shadow-soft: var(--shadow);
+  /* System fonts: SF Pro and SF Mono on a Mac, with no request to a font service. */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+}
+
 @layer base {
-  :root {
-    --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-    --font-mono: 'JetBrains Mono', monospace;
-    --font-display: 'Orbitron', 'Plus Jakarta Sans', sans-serif;
-  }
-
+  html, body, #root { height: 100%; }
   body {
+    background: var(--canvas);
+    color: var(--fg);
     font-family: var(--font-sans);
-    background-color: #030712;
-    color: #f1f5f9;
-    overflow-x: hidden;
+    font-feature-settings: "ss01", "cv11";
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
   }
+  ::selection { background: var(--accent-soft); color: var(--fg); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
+  * { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 }
 
-/* Subtle Sci-Fi Grid and Glows */
-.hud-grid-pattern {
-  background-image: 
-    linear-gradient(to right, rgba(6, 182, 212, 0.05) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(6, 182, 212, 0.05) 1px, transparent 1px);
-  background-size: 32px 32px;
+/* Presence: the reactor, quiet at rest and vivid while Jarvis is listening or working. */
+@keyframes presence-spin { to { transform: rotate(360deg); } }
+@keyframes presence-breathe { 50% { transform: scale(1.08); opacity: 0.85; } }
+@keyframes presence-ripple {
+  from { transform: scale(0.85); opacity: 0.45; }
+  to { transform: scale(1.35); opacity: 0; }
 }
+.presence-spin { animation: presence-spin linear infinite; transform-origin: center; transform-box: fill-box; }
+.presence-breathe { animation: presence-breathe 1.8s ease-in-out infinite; transform-origin: center; transform-box: fill-box; }
+.presence-ripple { animation: presence-ripple 1.6s ease-out infinite; transform-origin: center; transform-box: fill-box; }
 
-.hud-panel {
-  background: rgba(10, 16, 28, 0.75);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(6, 182, 212, 0.2);
-  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.45), inset 0 0 12px 0 rgba(6, 182, 212, 0.05);
-}
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+.rise { animation: rise 260ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 
-.hud-panel-active {
-  border-color: rgba(6, 182, 212, 0.5);
-  box-shadow: 0 0 20px rgba(6, 182, 212, 0.2), inset 0 0 16px rgba(6, 182, 212, 0.1);
-}
+@keyframes dots { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
+.dot-1, .dot-2, .dot-3 { animation: dots 1.2s ease-in-out infinite; }
+.dot-2 { animation-delay: 0.15s; }
+.dot-3 { animation-delay: 0.3s; }
 
-.hud-glow-cyan {
-  filter: drop-shadow(0 0 8px rgba(6, 182, 212, 0.6));
-}
-
-.hud-glow-amber {
-  filter: drop-shadow(0 0 8px rgba(245, 158, 11, 0.6));
-}
-
-/* Scanline effect */
-.hud-scanline {
-  position: relative;
-  overflow: hidden;
-}
-
-.hud-scanline::after {
-  content: " ";
-  display: block;
-  position: absolute;
-  top: 0; left: 0; bottom: 0; right: 0;
-  background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%), linear-gradient(90deg, rgba(255, 0, 0, 0.03), rgba(0, 255, 0, 0.01), rgba(0, 0, 255, 0.03));
-  z-index: 20;
-  background-size: 100% 2px, 3px 100%;
-  pointer-events: none;
-  opacity: 0.4;
-}
-
-/* Custom scrollbars */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-::-webkit-scrollbar-track {
-  background: rgba(3, 7, 18, 0.8);
-}
-
-::-webkit-scrollbar-thumb {
-  background: rgba(6, 182, 212, 0.3);
-  border-radius: 3px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(6, 182, 212, 0.6);
+@media (prefers-reduced-motion: reduce) {
+  .presence-spin, .presence-breathe, .presence-ripple, .rise, .dot-1, .dot-2, .dot-3 { animation: none; }
 }

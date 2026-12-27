@@ -40,6 +40,10 @@ SOUNDS = {
 }
 
 
+# Jobs still owed after the one before them ran; overheard audio is not.
+OWED = ("announce", "text", "listen")
+
+
 def cue(name: str) -> subprocess.Popen:
     return subprocess.Popen(["afplay", SOUNDS[name]])
 
@@ -64,6 +68,8 @@ class Jarvis:
         self.wake = wake
         self.planner = planner
         self.api_on = False
+        self.hotkey = False
+        self.listen_lock = threading.Lock()
         self.jobs: queue.Queue[tuple[str, object]] = queue.Queue()
         self.utterances: queue.Queue[np.ndarray] = queue.Queue()
         self.awaiting_command = threading.Event()
@@ -148,6 +154,7 @@ class Jarvis:
         while not self.utterances.empty():
             self.utterances.get_nowait()
         AppHelper.callAfter(self.overlay.show, State.LISTENING, "Yes?")
+        self._publish(State.LISTENING, "Yes?")
         cue_then_listen()
         self.awaiting_command.set()
         self.listener.enabled = True
@@ -199,6 +206,13 @@ class Jarvis:
                         assistant.handle_text(text, hooks)
                     finally:
                         waiter["done"].set()
+                elif kind == "listen":
+                    try:
+                        assistant.handle(self._await_command(), self._hooks())
+                    finally:
+                        if not self.wake:
+                            # --no-wake promises no open microphone between commands.
+                            self.listener.stop()
                 elif kind == "utterance":
                     shown = self._on_utterance(audio)
                 else:
@@ -211,8 +225,7 @@ class Jarvis:
                 pending = []
                 while not self.jobs.empty():
                     job = self.jobs.get_nowait()
-                    # Announcements and typed commands are owed an answer; overheard audio is not.
-                    if job[0] in ("announce", "text"):
+                    if job[0] in OWED:
                         pending.append(job)
                 for job in pending:
                     self.jobs.put(job)
@@ -233,6 +246,21 @@ class Jarvis:
             return "Jarvis is still busy with that."
         return waiter["reply"] or "Done."
 
+    def listen_now(self) -> bool:
+        """Listen for one command as if the wake word had been heard; False while busy."""
+        # API requests arrive on several threads at once, as a double click does.
+        with self.listen_lock:
+            if self.busy or self.holding or self.quitting:
+                return False
+            self.busy = True
+            # Overheard speech queued now would run first, and must not stand in for this request.
+            self.listener.enabled = False
+            if not self.listener.running:
+                # With --no-wake the microphone stream was never opened; open it, but deaf until asked.
+                self.listener.start(enabled=False)
+            self.jobs.put(("listen", None))
+            return True
+
     def process(self, audio: np.ndarray) -> None:
         self.busy = True
         self.jobs.put(("command", audio))
@@ -247,6 +275,7 @@ class Jarvis:
         session = self.session
         cue("start")
         self.overlay.show(State.LISTENING, "")
+        self._publish(State.LISTENING, "")
         self.recorder.start()
         AppHelper.callLater(MAX_HOLD_SECONDS, lambda: self.session == session and self.release())
 
@@ -285,6 +314,11 @@ class Jarvis:
             mask, lambda e: (self.on_event(e), e)[1])
         return bool(trusted)
 
+    def voice(self) -> dict:
+        """How this run hears and speaks, for the dashboard's Voice page."""
+        return {"wake": self.wake, "hotkey": self.hotkey, "mute": self.mute, "voice": config.VOICE,
+                "whisper": config.WHISPER_MODEL.stem.removeprefix("ggml-")}
+
     def start_wake(self) -> None:
         self.listener.start()
 
@@ -299,7 +333,7 @@ def main() -> None:
     parser.add_argument("--mute", action="store_true", help="show replies without speaking")
     parser.add_argument("--verbose", action="store_true", help="print each state to the terminal")
     parser.add_argument("--offline", action="store_true",
-                        help="never ask Gemini, even when GEMINI_API_KEY is set")
+                        help="never ask the language model, even when the gateway has one")
     args = parser.parse_args()
 
     from jarvis.planner import gateway
@@ -317,15 +351,16 @@ def main() -> None:
     secret = gateway_client.token()
     if secret:
         from jarvis import api
-        api.serve(api.create_app(secret, config.CORE_PORT, jarvis.run_text), config.CORE_PORT)
+        api.serve(api.create_app(secret, config.CORE_PORT, jarvis.run_text, jarvis.listen_now,
+                                  jarvis.voice), config.CORE_PORT)
         jarvis.api_on = True
         print(f"Core API on http://{config.LOCALHOST}:{config.CORE_PORT} (token required).",
               flush=True)
     else:
-        print(f"Core API off and no Gemini: {config.TOKEN_ENV} is not set. Start both services "
+        print(f"Core API off and no language model: {config.TOKEN_ENV} is not set. Start both services "
               "with scripts/dev.sh.", flush=True)
     if planner is not None:
-        print("Gemini fallback on, through the gateway; only unrecognised sentences are sent.",
+        print("Language model fallback on, through the gateway; only unrecognised sentences are sent.",
               flush=True)
 
     if args.wav:
@@ -343,7 +378,7 @@ def main() -> None:
             threading.Thread(target=record, daemon=True).start()
         AppHelper.callLater(0.2, listen_once)
     else:
-        hotkey = jarvis.install_hotkey()
+        hotkey = jarvis.hotkey = jarvis.install_hotkey()
         if jarvis.wake:
             jarvis.start_wake()
         lines = ["Jarvis is ready. Ctrl+C to quit."]

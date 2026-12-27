@@ -20,7 +20,9 @@ MAX_COMMAND_AUDIO_BYTES = 20 * 1024 * 1024
 MAX_TEXT_CHARS = 2000
 
 
-def create_app(token: str, port: int, run_command: Callable[[str], str]) -> FastAPI:
+def create_app(token: str, port: int, run_command: Callable[[str], str],
+               listen: Callable[[], bool] = lambda: False,
+               voice: Callable[[], dict] = dict) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
 
@@ -40,7 +42,7 @@ def create_app(token: str, port: int, run_command: Callable[[str], str]) -> Fast
     @app.get("/health")
     def health():
         ready = stt.server is not None and stt.server.ready
-        return {"ok": True, "whisper": "loaded" if ready else "on demand"}
+        return {"ok": True, "whisper": "loaded" if ready else "on demand", "voice": voice()}
 
     @app.get("/tools")
     def tools():
@@ -86,6 +88,13 @@ def create_app(token: str, port: int, run_command: Callable[[str], str]) -> Fast
         if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT_CHARS:
             return JSONResponse({"error": "text required"}, status_code=422)
         return {"reply": await run_in_threadpool(run_command, text.strip())}
+
+    @app.post("/listen")
+    def listen_now():
+        """The dashboard's mic button: the same as saying "Jarvis" on its own."""
+        if not listen():
+            return JSONResponse({"error": "busy"}, status_code=409)
+        return {"listening": True}
 
     return app
 

@@ -1,7 +1,8 @@
 import "./helpers.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { type LLM, Planner } from "../server/gemini.ts";
+import { type LLM, LLMError, parseJsonReply, Planner, summarise, withoutThinking } from "../server/llm.ts";
+import { chooseProvider, llmFromEnvironment, ProviderSetupError } from "../server/providers/index.ts";
 import { sameOrigin, sameToken } from "../server/security.ts";
 import { search } from "../server/wiki.ts";
 import { canonical } from "../server/youtube.ts";
@@ -35,7 +36,7 @@ describe("secrets and origins", () => {
 describe("planner memory", () => {
   it("sends recent turns and forgets after quiet", async () => {
     const seen: string[][] = [];
-    const llm: LLM = { async generate(o) { seen.push(o.turns.map((t) => t.text)); return '{"tool": null, "reply": "ok"}'; } };
+    const llm: LLM = { name: "t", async generate(o) { seen.push(o.turns.map((t) => t.text)); return '{"tool": null, "reply": "ok"}'; } };
     let now = 0;
     const p = new Planner(llm, async () => "P", () => now);
     await p.propose("tell me a joke");
@@ -48,10 +49,62 @@ describe("planner memory", () => {
   });
   it("keeps only the last six exchanges", async () => {
     const seen: number[] = [];
-    const llm: LLM = { async generate(o) { seen.push(o.turns.length); return "{}"; } };
+    const llm: LLM = { name: "t", async generate(o) { seen.push(o.turns.length); return "{}"; } };
     const p = new Planner(llm, async () => "P", () => 0);
     for (let i = 0; i < 20; i++) await p.propose(`m${i}`);
     assert.equal(seen.at(-1), 13);
+  });
+});
+
+describe("model replies", () => {
+  it("accepts JSON wrapped in thinking, prose or a code fence", () => {
+    for (const raw of ['{"tool": null}', '<think>hmm {no}</think>\n{"tool": null}',
+                       'Sure:\n```json\n{"tool": null}\n```']) {
+      assert.deepEqual(parseJsonReply(raw), { value: { tool: null }, text: '{"tool": null}' });
+    }
+  });
+  it("anything else is a bad reply", () => {
+    assert.throws(() => parseJsonReply("no idea"), (e) => e instanceof LLMError && e.kind === "bad");
+  });
+  it("thinking cut off by the token limit is never read as the answer", async () => {
+    const cut = '<think>The user wants {"tool": "fs.delete", "args": {"name": "x"}} maybe';
+    assert.equal(withoutThinking(cut), "");
+    assert.throws(() => parseJsonReply(cut), (e) => e instanceof LLMError && e.kind === "bad");
+    const thinker: LLM = { name: "t", generate: async () => "<think>Summary: half a thought" };
+    await assert.rejects(summarise(thinker, "s", "r", 100), (e) => e instanceof LLMError && e.kind === "bad");
+  });
+});
+
+describe("provider choice", () => {
+  it("keeps an existing Gemini key working, then Anthropic, then OpenAI", () => {
+    assert.equal(chooseProvider({ GEMINI_API_KEY: "g", OPENAI_API_KEY: "o" }), "gemini");
+    assert.equal(chooseProvider({ ANTHROPIC_API_KEY: "a", OPENAI_API_KEY: "o" }), "anthropic");
+    assert.equal(chooseProvider({ OPENAI_API_KEY: "o" }), "openai");
+    assert.equal(chooseProvider({}), null);
+  });
+  it("an explicit provider wins, and none turns the model off", () => {
+    assert.equal(chooseProvider({ JARVIS_LLM_PROVIDER: "Ollama", GEMINI_API_KEY: "g" }), "ollama");
+    assert.equal(chooseProvider({ JARVIS_LLM_PROVIDER: "none", GEMINI_API_KEY: "g" }), null);
+    assert.throws(() => chooseProvider({ JARVIS_LLM_PROVIDER: "gpt" }), ProviderSetupError);
+  });
+  it("names each provider and model", () => {
+    assert.equal(llmFromEnvironment({ JARVIS_LLM_PROVIDER: "ollama", JARVIS_LLM_MODEL: "llama3.2" })?.name,
+                 "Ollama llama3.2");
+    assert.equal(llmFromEnvironment({ ANTHROPIC_API_KEY: "a" })?.name, "Claude claude-opus-5-5");
+    assert.equal(llmFromEnvironment({ JARVIS_LLM_PROVIDER: "openai", JARVIS_LLM_MODEL: "qwen",
+                                      JARVIS_LLM_BASE_URL: "http://localhost:1234/v1" })?.name,
+                 "localhost:1234 qwen");
+  });
+  it("refuses settings that cannot work", () => {
+    for (const env of [
+      { JARVIS_LLM_PROVIDER: "ollama" },
+      { JARVIS_LLM_PROVIDER: "anthropic" },
+      { OPENAI_API_KEY: "o" },
+      { JARVIS_LLM_PROVIDER: "openai", JARVIS_LLM_MODEL: "m" },
+      { JARVIS_LLM_PROVIDER: "openai", JARVIS_LLM_MODEL: "m", OPENAI_API_KEY: "o",
+        JARVIS_LLM_BASE_URL: "http://example.com/v1" },
+      { JARVIS_LLM_PROVIDER: "ollama", JARVIS_LLM_MODEL: "m", JARVIS_OLLAMA_CONTEXT: "lots" },
+    ]) assert.throws(() => llmFromEnvironment(env), ProviderSetupError, JSON.stringify(env));
   });
 });
 

@@ -53,7 +53,7 @@ def test_empty_token_never_matches():
 
 
 def test_health_and_tools(client):
-    assert client.get("/health", headers=AUTH).json() == {"ok": True, "whisper": "on demand"}
+    assert client.get("/health", headers=AUTH).json() == {"ok": True, "whisper": "on demand", "voice": {}}
     tools = client.get("/tools", headers=AUTH).json()
     assert tools["tools"]["fs.make_dir"] == {"args": ["name"], "about": "Create a folder. name: the folder name."}
     assert "safari" in tools["apps"] and "You cannot see the user's code" in tools["prompt"]
@@ -127,3 +127,20 @@ def test_serve_binds_localhost_only(monkeypatch):
     monkeypatch.setattr(uvicorn, "Server", FakeServer)
     api.serve(api.create_app(TOKEN, PORT, lambda t: ""), PORT)
     assert seen == {"host": "127.0.0.1", "port": PORT}
+
+
+def test_listen_starts_a_command_or_reports_busy():
+    free = {"value": True}
+    c = TestClient(api.create_app(TOKEN, PORT, lambda t: "", lambda: free["value"]),
+                   base_url=f"http://127.0.0.1:{PORT}")
+    assert c.post("/listen", headers=AUTH).json() == {"listening": True}
+    free["value"] = False
+    assert c.post("/listen", headers=AUTH).status_code == 409
+    assert c.post("/listen").status_code == 401
+
+
+def test_health_reports_voice_settings():
+    about = {"wake": True, "hotkey": False, "mute": False, "voice": "Samantha", "whisper": "base.en"}
+    c = TestClient(api.create_app(TOKEN, PORT, lambda t: "", voice=lambda: about),
+                   base_url=f"http://127.0.0.1:{PORT}")
+    assert c.get("/health", headers=AUTH).json()["voice"] == about

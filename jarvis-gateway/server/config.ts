@@ -3,17 +3,20 @@ import { fileURLToPath } from "node:url";
 
 export const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
+function seconds(name: string, fallback: number): number {
+  const value = Number(process.env[name]);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
 export const config = {
   host: "127.0.0.1",
   port: Number(process.env.JARVIS_GATEWAY_PORT ?? 4300),
   corePort: Number(process.env.JARVIS_CORE_PORT ?? 8765),
   token: (process.env.JARVIS_CORE_TOKEN ?? "").trim(),
   tokenHeader: "x-jarvis-token",
-  geminiKey: (process.env.GEMINI_API_KEY ?? "").trim(),
-  model: "gemini-3.5-flash-lite",
-  // Gemini rejects deadlines under 10 s.
-  planTimeoutMs: 15_000,
-  summaryTimeoutMs: 90_000,
+  // scripts/dev.sh exports both, longer for a local model, and core waits a little past them.
+  planTimeoutMs: seconds("JARVIS_PLAN_TIMEOUT_SECONDS", 15) * 1000,
+  summaryTimeoutMs: seconds("JARVIS_SUMMARY_TIMEOUT_SECONDS", 90) * 1000,
   chatTurns: 6,
   chatMemoryMs: 5 * 60_000,
   wikiApi: "https://en.wikipedia.org/w/api.php",

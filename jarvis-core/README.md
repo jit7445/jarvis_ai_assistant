@@ -21,7 +21,7 @@ jarvis              # say "Jarvis ..." or hold the right Option key
 jarvis --no-wake    # hotkey only; microphone closed until you press it
 jarvis --once       # listen for 5 s now, no hotkey or permissions needed
 jarvis --wav workspace/route_test.wav --mute --verbose
-jarvis --offline     # never ask Gemini, even with a key set
+jarvis --offline     # never ask the language model, even when one is set up
 ```
 
 **Wake word.** Say "Jarvis", "hi Jarvis", "hello Jarvis" or "hey Jarvis", either alone (Jarvis answers "Yes?" and waits 6 s for the command) or followed by the command in one sentence. The microphone stays open while Jarvis runs: a loudness detector cuts speech into sentences, whisper transcribes each one locally, and anything not starting with the wake phrase is dropped without being shown, printed or saved. The name in the middle of a sentence ("I told Jarvis...") does not count. Jarvis stops listening while it talks, so it cannot wake itself.
@@ -72,12 +72,12 @@ With `--run`, the command is executed through `jarvis.tools.executor.execute` an
 
 Jarvis core serves a small API on `127.0.0.1:8765` (FastAPI) for `jarvis-gateway`: `/health`, `/tools`, `/transcribe`, `/execute` (after the policy gate, never confirming) and `/command`. Every request needs the shared secret from `JARVIS_CORE_TOKEN` and a localhost `Host`. Without the secret the API stays off and Jarvis works offline. Details in `docs/phase10_results.md`.
 
-## Gemini fallback
+## Language model fallback
 
-When the router does not recognise a sentence, Jarvis asks Gemini to map it onto one of the same tools. Gemini runs in `jarvis-gateway`, not here: core makes no internet request and never sees the key. Put a key from aistudio.google.com/apikey in your shell profile (`~/.zshrc`), never in the repo, and start both services from the repository root:
+When the router does not recognise a sentence, Jarvis asks the language model (Gemini, Claude, OpenAI or compatible, or a local Ollama model; see step 4 of the main README) to map it onto one of the same tools. The model is reached through `jarvis-gateway`, not here: core makes no internet request and never sees a key. Put the settings in your shell profile (`~/.zshrc`), never in the repo, and start both services from the repository root:
 
 ```bash
-export GEMINI_API_KEY="..."            # in ~/.zshrc
+export GEMINI_API_KEY="..."            # in ~/.zshrc, or another provider
 ../scripts/dev.sh --verbose            # gateway + Jarvis, with a fresh shared secret
 ```
 
@@ -85,15 +85,15 @@ export GEMINI_API_KEY="..."            # in ~/.zshrc
 
 It also chats: questions and small talk get a short spoken answer ("how are you", "tell me a joke", "explain it"), with the last 6 exchanges remembered for 5 minutes. A chat reply is only ever spoken, never acted on.
 
-Only the sentence, recent exchanges and the tool list are sent. The reply is checked like any untrusted input: known tool, exact arguments, `safe_path` on names, allowlist for apps, spoken yes for overwrites. No network, a rate limit or a bad reply each get a spoken answer and change nothing. On the free tier Google may use requests to improve its products. Details in `docs/phase7_results.md`.
+Only the sentence, recent exchanges and the tool list are sent. The reply is checked like any untrusted input: known tool, exact arguments, `safe_path` on names, allowlist for apps, spoken yes for overwrites. No network, a rate limit or a bad reply each get a spoken answer and change nothing. A hosted provider handles requests under its own terms (on Gemini's free tier Google may use them to improve its products); Ollama keeps them on the Mac. Details in `docs/phase7_results.md`.
 
 ## Research notes
 
-"Look up black holes and save me a note", "research the Roman Empire" or "find out about whisper.cpp" fetches up to two Wikipedia articles, has Gemini summarise them in a separate call with no tools, and saves `workspace/research/YYYY-MM-DD-topic.md` with the sources and the date they were fetched. Page text is treated as data: it is never sent to the planner and never acted on. Needs `GEMINI_API_KEY`. Details in `docs/phase8_results.md`.
+"Look up black holes and save me a note", "research the Roman Empire" or "find out about whisper.cpp" fetches up to two Wikipedia articles, has the language model summarise them in a separate call with no tools, and saves `workspace/research/YYYY-MM-DD-topic.md` with the sources and the date they were fetched. Page text is treated as data: it is never sent to the planner and never acted on. Needs a language model. Details in `docs/phase8_results.md`.
 
 ## Video notes
 
-"Make notes from this video" works for whatever you are watching. A YouTube tab (Safari, Chrome, Brave, Edge, Arc) or a QuickTime file is read whole. Anything else (any site, any app) is heard live from the Mac's own sound output until you say "Jarvis, stop notes", 5 minutes of quiet pass, or 90 minutes are up; this needs Screen Recording permission. "Make notes from the video called lecture 3" finds a video or audio file anywhere in your home folder by name (Spotlight). Jarvis extracts the audio, transcribes it on this Mac with whisper, has Gemini write a summary in a separate call with no tools, and saves `workspace/videos/YYYY-MM-DD-title.md` with the source, the summary and the full transcript. Without a key the transcript is still saved.
+"Make notes from this video" works for whatever you are watching. A YouTube tab (Safari, Chrome, Brave, Edge, Arc) or a QuickTime file is read whole. Anything else (any site, any app) is heard live from the Mac's own sound output until you say "Jarvis, stop notes", 5 minutes of quiet pass, or 90 minutes are up; this needs Screen Recording permission. "Make notes from the video called lecture 3" finds a video or audio file anywhere in your home folder by name (Spotlight). Jarvis extracts the audio, transcribes it on this Mac with whisper, has the language model write a summary in a separate call with no tools, and saves `workspace/videos/YYYY-MM-DD-title.md` with the source, the summary and the full transcript. Without a language model the transcript is still saved.
 
 The first time, macOS asks to let your terminal control the browser or QuickTime (Automation); allow it. Files are read only, only by media extension (mp4, mov, m4v, mkv, webm, avi, mp3, m4a, wav, aac), never in hidden folders or `~/Library`. Videos over 90 minutes are refused. whisper `base.en` is English only. ffmpeg is used when installed, macOS `afconvert` otherwise. Details in `docs/video_notes.md`.
 
@@ -131,7 +131,7 @@ Records 5 seconds at 16 kHz mono to `workspace/mic_test.wav`. The first run trig
 
 | Path | Contents | In git |
 | --- | --- | --- |
-| `src/jarvis/` | The package: `app.py` (entry point), `core/` (intent, router, confirmation, assistant pipeline), `tools/` (registry, safe paths, file tools, app launcher, executor), `speech/` (whisper, say), `audio/` (recorder), `ui/` (overlay), `planner/` (Gemini fallback), `research/` (Wikipedia notes), `video/` (video notes), `coding/` (VS Code and Claude Code), `config/` | yes |
+| `src/jarvis/` | The package: `app.py` (entry point), `core/` (intent, router, confirmation, assistant pipeline), `tools/` (registry, safe paths, file tools, app launcher, executor), `speech/` (whisper, say), `audio/` (recorder), `ui/` (overlay), `planner/` (language model fallback), `research/` (Wikipedia notes), `video/` (video notes), `coding/` (VS Code and Claude Code), `config/` | yes |
 | `scripts/` | Manual hardware checks | yes |
 | `tests/` | pytest suite | yes |
 | `docs/` | Phase results and measurements | yes |

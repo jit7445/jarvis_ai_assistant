@@ -1,47 +1,41 @@
-import { ApiError, GoogleGenAI } from "@google/genai";
 import { config } from "./config.ts";
 
 export type FailKind = "busy" | "setup" | "upstream" | "bad";
-export class GeminiError extends Error {
+export class LLMError extends Error {
   constructor(public kind: FailKind) { super(kind); }
 }
 
 export interface Turn { role: "user" | "model"; text: string }
 
 export interface LLM {
+  /** Shown on the dashboard, e.g. "Ollama llama3.2". */
+  readonly name: string;
   generate(o: { system: string; turns: Turn[]; json: boolean; maxTokens: number; timeoutMs: number;
                 temperature: number }): Promise<string>;
 }
 
-export class GeminiLLM implements LLM {
-  private ai: GoogleGenAI;
-  constructor(apiKey: string, private model = config.model) {
-    this.ai = new GoogleGenAI({ apiKey });
-  }
+/** The HTTP status of a provider's refusal, as core understands it. 404 is usually a model name
+ * the provider does not have, or an Ollama model that was never pulled. */
+export function failKind(status: number): FailKind {
+  if (status === 429) return "busy";
+  return [400, 401, 403, 404].includes(status) ? "setup" : "upstream";
+}
 
-  async generate(o: Parameters<LLM["generate"]>[0]): Promise<string> {
+/** Local reasoning models put their thinking in the reply text; one cut off by the token limit
+ * never closes it, and everything after the open tag is still thinking. */
+export function withoutThinking(text: string): string {
+  return text.replace(/<think>[\s\S]*?(?:<\/think>|$)/g, "").trim();
+}
+
+/** Providers without a strict JSON mode may wrap the object in prose or a code fence. */
+export function parseJsonReply(raw: string): { value: unknown; text: string } {
+  const text = withoutThinking(raw);
+  for (const candidate of [text, text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)]) {
     try {
-      const response = await this.ai.models.generateContent({
-        model: this.model,
-        contents: o.turns.map((t) => ({ role: t.role, parts: [{ text: t.text }] })),
-        config: {
-          systemInstruction: o.system,
-          responseMimeType: o.json ? "application/json" : "text/plain",
-          temperature: o.temperature,
-          maxOutputTokens: o.maxTokens,
-          // One attempt: a voice reply that waits through retries is worse than a quick "no".
-          httpOptions: { timeout: o.timeoutMs, retryOptions: { attempts: 1 } },
-        },
-      });
-      return response.text ?? "";
-    } catch (error) {
-      if (error instanceof ApiError) {
-        if (error.status === 429) throw new GeminiError("busy");
-        if ([400, 401, 403].includes(error.status)) throw new GeminiError("setup");
-      }
-      throw new GeminiError("upstream");
-    }
+      return { value: JSON.parse(candidate), text: candidate };
+    } catch { /* try the next form */ }
   }
+  throw new LLMError("bad");
 }
 
 /** Maps a sentence to a tool call, with the last few exchanges for follow-ups. The reply is
@@ -59,13 +53,8 @@ export class Planner {
       system: await this.systemPrompt(), turns: [...this.turns, asked], json: true, maxTokens: 300,
       timeoutMs: config.planTimeoutMs, temperature: 0.2,
     });
-    let proposal: unknown;
-    try {
-      proposal = JSON.parse(raw);
-    } catch {
-      throw new GeminiError("bad");
-    }
-    const answered: Turn = { role: "model", text: raw };
+    const { value: proposal, text: answer } = parseJsonReply(raw);
+    const answered: Turn = { role: "model", text: answer };
     this.turns = [...this.turns, asked, answered].slice(-2 * config.chatTurns);
     this.last = this.now();
     return proposal;
@@ -101,6 +90,9 @@ export function videoRequest(title: string, transcript: string): string {
 }
 
 export async function summarise(llm: LLM, system: string, request: string, maxTokens: number) {
-  return llm.generate({ system, turns: [{ role: "user", text: request }], json: false, maxTokens,
-                        timeoutMs: config.summaryTimeoutMs, temperature: 0.2 });
+  const text = await llm.generate({ system, turns: [{ role: "user", text: request }], json: false,
+                                   maxTokens, timeoutMs: config.summaryTimeoutMs, temperature: 0.2 });
+  const summary = withoutThinking(text);
+  if (!summary) throw new LLMError("bad");
+  return summary;
 }

@@ -127,8 +127,12 @@ class Listener:
         if utterance is not None:
             self._on_utterance(utterance)
 
-    def start(self) -> None:
-        self.enabled = True
+    @property
+    def running(self) -> bool:
+        return self._stream is not None
+
+    def start(self, enabled: bool = True) -> None:
+        self.enabled = enabled
         self._stream = sd.InputStream(samplerate=config.SAMPLE_RATE, channels=1, dtype="int16",
                                       blocksize=BLOCK, callback=self._callback)
         self._stream.start()
